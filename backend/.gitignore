@@ -26,3 +26,7 @@ htmlcov/
 # IDEs
 .vscode/
 .idea/
+
+# Large raw reference datasets (keep .gitkeep only)
+app/data/raw/*
+!app/data/raw/.gitkeep

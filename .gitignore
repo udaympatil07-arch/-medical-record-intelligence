@@ -29,3 +29,7 @@ htmlcov/
 
 # Node / Frontend
 node_modules/
+
+# Large raw reference datasets (keep .gitkeep only)
+backend/app/data/raw/*
+!backend/app/data/raw/.gitkeep
