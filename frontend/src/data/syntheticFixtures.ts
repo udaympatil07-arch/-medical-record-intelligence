@@ -8,7 +8,6 @@ import type {
   DetectiveCase,
   EvolutionChangeItem,
   FollowUpItem,
-  GoldenBayScenario,
   IdentityMismatchWarning,
   ImagingReport,
   KnowledgeReference,
@@ -1390,79 +1389,6 @@ export const SYNTHETIC_CONSENT_RULES: ConsentRule[] = [
     expiryLabel: 'Requires patient opt-in',
   },
 ];
-
-export const GOLDEN_BAY_SCENARIO: GoldenBayScenario = {
-  patientId: 'pt-eleanor',
-  incidentLabel: 'Simulated Acute Dyspnea & Fall Incident (Fictional)',
-  locationLabel: 'Golden Bay Pier Sector 4 (Fictional Coordinates)',
-  emergencySummary: '68F fictional profile with persistent AFib on Warfarin 5 mg, documented severe Penicillin allergy, recent Creatinine 142 µmol/L (1.61 mg/dL), and unconfirmed 7 mm RLL nodule follow-up.',
-  criticalAllergies: ['Penicillin — severe generalized hives / urticaria (doc-ev-1, p.1)'],
-  activeHighRiskMeds: [
-    'Warfarin 5 mg PO daily (doc-ev-1, p.2 — last INR 2.4 on 2026-10-18)',
-    'Unreconciled Clarithromycin 500 mg BID note (doc-ev-3, p.2 — check interaction)',
-  ],
-  openRecordFlags: [
-    'Amoxicillin-clavulanate conflict on Urgent Care discharge (doc-ev-3, p.2)',
-    'Creatinine elevation 1.1 → 1.61 mg/dL (142 µmol/L on doc-ev-5, p.1)',
-    'Quarantined orthopedic referral DOB mismatch (doc-ev-7)',
-  ],
-  mockHospitals: [
-    {
-      id: 'hosp-gb-1',
-      name: 'Harborview General ED (Mock Level-1)',
-      distanceKm: 4.2,
-      simulatedEtaMinutes: 9,
-      capabilities: ['Anticoagulation Reversal Ready (Mock)', 'CT / Stroke Capable (Mock)', 'Prior Records On File'],
-      simulatedBedStatus: 'Mock: 2 monitored bays available',
-    },
-    {
-      id: 'hosp-gb-2',
-      name: 'Golden Bay Coastal Medical (Mock Community)',
-      distanceKm: 2.8,
-      simulatedEtaMinutes: 7,
-      capabilities: ['Basic ED Stabilization (Mock)', 'Point-of-Care Lab (Mock)'],
-      simulatedBedStatus: 'Mock: High ED occupancy',
-    },
-    {
-      id: 'hosp-gb-3',
-      name: 'Metro Heart & Vascular Institute (Mock Tertiary)',
-      distanceKm: 7.9,
-      simulatedEtaMinutes: 15,
-      capabilities: ['24/7 Cath & Electrophysiology (Mock)', 'Nephrology Consult (Mock)'],
-      simulatedBedStatus: 'Mock: 4 bays available',
-    },
-  ],
-  ambulanceUpdates: [
-    {
-      step: 1,
-      etaMinutes: 9,
-      statusLabel: 'Simulated Dispatch Acknowledged — Unit GB-14 En Route',
-      simulatedVitalsNote: 'Mock pre-arrival packet queued: Penicillin allergy & Warfarin highlighted.',
-      timestampLabel: 'T+00:30 (Simulated)',
-    },
-    {
-      step: 2,
-      etaMinutes: 6,
-      statusLabel: 'Simulated Paramedic On Scene — Primary Assessment',
-      simulatedVitalsNote: 'Mock SpO2 93% RA, HR 104 irregular, BP 136/82 mmHg. Allergy banner surfaced.',
-      timestampLabel: 'T+03:45 (Simulated)',
-    },
-    {
-      step: 3,
-      etaMinutes: 3,
-      statusLabel: 'Simulated Transport In Progress to Harborview General ED',
-      simulatedVitalsNote: 'Pre-arrival handover transmitted (simulated): INR check & renal panel flagged.',
-      timestampLabel: 'T+07:10 (Simulated)',
-    },
-    {
-      step: 4,
-      etaMinutes: 0,
-      statusLabel: 'Simulated Bay Arrival — Handover Checklist Ready',
-      simulatedVitalsNote: 'Receiving clinician views source-linked MediTrace snapshot.',
-      timestampLabel: 'T+10:00 (Simulated)',
-    },
-  ],
-};
 
 export const NEAR_MISS_SCENARIO: NearMissScenario = {
   id: 'nm-eleanor-1',

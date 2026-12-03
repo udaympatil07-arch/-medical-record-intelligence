@@ -2,7 +2,6 @@ import { useState, type ReactNode } from 'react';
 import {
   Activity,
   AlertTriangle,
-  Ambulance,
   BarChart3,
   BookOpen,
   FileSearch,
@@ -26,7 +25,6 @@ export type NavRouteId =
   | 'radar'
   | 'evidence'
   | 'collaboration'
-  | 'golden-bay'
   | 'scenarios'
   | 'benchmarks';
 
@@ -108,7 +106,6 @@ export function AppShell({
     {
       title: 'Simulation & Metrics',
       items: [
-        { id: 'golden-bay', label: 'Golden Bay Sim', icon: <Ambulance className="h-4 w-4" /> },
         { id: 'scenarios', label: 'Near-Miss & Detective', icon: <PlayCircle className="h-4 w-4" /> },
         { id: 'benchmarks', label: 'Validation & Benchmarks', icon: <BarChart3 className="h-4 w-4" /> },
       ],

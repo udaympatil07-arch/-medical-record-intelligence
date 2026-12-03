@@ -250,35 +250,6 @@ export interface NaturalLanguageSearchResult {
   matchReason: string;
 }
 
-export interface GoldenBayHospitalOption {
-  id: string;
-  name: string;
-  distanceKm: number;
-  simulatedEtaMinutes: number;
-  capabilities: string[];
-  simulatedBedStatus: string;
-}
-
-export interface GoldenBayAmbulanceUpdate {
-  step: number;
-  etaMinutes: number;
-  statusLabel: string;
-  simulatedVitalsNote: string;
-  timestampLabel: string;
-}
-
-export interface GoldenBayScenario {
-  patientId: string;
-  incidentLabel: string;
-  locationLabel: string;
-  emergencySummary: string;
-  criticalAllergies: string[];
-  activeHighRiskMeds: string[];
-  openRecordFlags: string[];
-  mockHospitals: GoldenBayHospitalOption[];
-  ambulanceUpdates: GoldenBayAmbulanceUpdate[];
-}
-
 export interface NearMissStep {
   stepNumber: number;
   title: string;

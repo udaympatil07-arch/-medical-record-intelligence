@@ -10,7 +10,6 @@ import { PatientWorkspacePage } from '@/features/patient/PatientWorkspacePage';
 import { ReconciliationRadarPage } from '@/features/radar/ReconciliationRadarPage';
 import { EvidenceAuditPage } from '@/features/evidence/EvidenceAuditPage';
 import { CollaborationPortalPage } from '@/features/collaboration/CollaborationPortalPage';
-import { GoldenBayPage } from '@/features/goldenbay/GoldenBayPage';
 import { ScenariosPage } from '@/features/scenarios/ScenariosPage';
 import { BenchmarksPage } from '@/features/benchmarks/BenchmarksPage';
 
@@ -71,7 +70,6 @@ function MediTraceAppContent() {
       {activeRoute === 'radar' ? <ReconciliationRadarPage onNavigate={setActiveRoute} /> : null}
       {activeRoute === 'evidence' ? <EvidenceAuditPage /> : null}
       {activeRoute === 'collaboration' ? <CollaborationPortalPage onNavigate={setActiveRoute} /> : null}
-      {activeRoute === 'golden-bay' ? <GoldenBayPage onNavigate={setActiveRoute} /> : null}
       {activeRoute === 'scenarios' ? <ScenariosPage onNavigate={setActiveRoute} /> : null}
       {activeRoute === 'benchmarks' ? <BenchmarksPage /> : null}
     </AppShell>

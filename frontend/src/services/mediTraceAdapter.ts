@@ -1,6 +1,5 @@
 import {
   DETECTIVE_CASES,
-  GOLDEN_BAY_SCENARIO,
   NEAR_MISS_SCENARIO,
   SYNTHETIC_ALERTS,
   SYNTHETIC_AUDIT_EVENTS,
@@ -40,7 +39,6 @@ import type {
   EvolutionChangeItem,
   FactCategory,
   FollowUpItem,
-  GoldenBayScenario,
   IdentityMismatchWarning,
   ImagingReport,
   KnowledgeReference,
@@ -65,7 +63,6 @@ export interface MediTraceSnapshot {
   knowledgeRefs: KnowledgeReference[];
   consentRules: ConsentRule[];
   benchmarks: BenchmarkMetricItem[];
-  goldenBayScenario: GoldenBayScenario;
   nearMissScenario: NearMissScenario;
   detectiveCases: DetectiveCase[];
 }
@@ -584,7 +581,6 @@ class MediTraceBackendAdapter implements MediTraceDataAdapter {
       knowledgeRefs: structuredClone(SYNTHETIC_KNOWLEDGE_REFS),
       consentRules: structuredClone(SYNTHETIC_CONSENT_RULES),
       benchmarks: structuredClone(SYNTHETIC_BENCHMARKS),
-      goldenBayScenario: structuredClone(GOLDEN_BAY_SCENARIO),
       nearMissScenario: structuredClone(NEAR_MISS_SCENARIO),
       detectiveCases: structuredClone(DETECTIVE_CASES),
     };
@@ -646,7 +642,6 @@ class MediTraceBackendAdapter implements MediTraceDataAdapter {
         knowledgeRefs: structuredClone(SYNTHETIC_KNOWLEDGE_REFS),
         consentRules: structuredClone(SYNTHETIC_CONSENT_RULES),
         benchmarks: evalReport ? mapEvaluationToBenchmarks(evalReport) : structuredClone(SYNTHETIC_BENCHMARKS),
-        goldenBayScenario: structuredClone(GOLDEN_BAY_SCENARIO),
         nearMissScenario: structuredClone(NEAR_MISS_SCENARIO),
         detectiveCases: structuredClone(DETECTIVE_CASES),
       };

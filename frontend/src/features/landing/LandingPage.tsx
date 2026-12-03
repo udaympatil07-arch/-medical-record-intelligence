@@ -376,7 +376,7 @@ export function LandingPage({ onOpenApp }: LandingPageProps) {
                 Prototype — synthetic data only · Non-diagnostic clinical decision support boundary
               </p>
               <p className="leading-5 text-[#64736F]">
-                All patient charts, source previews, alerts, Golden Bay emergency simulations, and test-set benchmarks in this prototype use fictional synthetic fixtures. MediTrace surfaces possible record inconsistencies for review and does not diagnose, prescribe, or make clinical decisions; qualified healthcare professionals retain responsibility for all clinical judgments. Real OCR, extraction, clinical rules, sharing, and authentication require backend integration.
+                Medical Record Intelligence surfaces possible record inconsistencies for review and does not diagnose, prescribe, or make clinical decisions; qualified healthcare professionals retain responsibility for all clinical judgments. All patient records in demo/evaluation fixtures use synthetic data only.
               </p>
             </div>
           </div>
@@ -389,23 +389,16 @@ export function LandingPage({ onOpenApp }: LandingPageProps) {
           <div className="flex items-center gap-2">
             <FileText className="h-4 w-4 text-[#142B29]" aria-hidden="true" />
             <span>
-              <strong>MediTrace</strong> — Evidence-First Clinical Record Intelligence Prototype
+              <strong>Medical Record Intelligence</strong> — Evidence-First Clinical Record Review
             </span>
           </div>
           <div className="flex flex-wrap items-center gap-4">
             <button
               type="button"
-              onClick={() => onOpenApp('golden-bay')}
-              className="text-[#142B29] hover:underline cursor-pointer"
-            >
-              Golden Bay Simulation
-            </button>
-            <button
-              type="button"
               onClick={() => onOpenApp('benchmarks')}
               className="text-[#142B29] hover:underline cursor-pointer"
             >
-              Synthetic Benchmarks
+              Validation &amp; Benchmarks
             </button>
             <Button
               variant="primary"
