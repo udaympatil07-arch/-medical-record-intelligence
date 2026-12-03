@@ -1,9 +1,11 @@
 import { useState, type DragEvent } from 'react';
 import {
+  AlertTriangle,
   CheckCircle2,
   FilePlus2,
   FileUp,
   Send,
+  ShieldAlert,
   Trash2,
 } from 'lucide-react';
 import { useMediTrace } from '@/context/MediTraceContext';
@@ -11,11 +13,17 @@ import type { NavRouteId } from '@/components/layout/AppShell';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/Card';
+import { DocumentReportPanel, getDocumentStatusMeta } from '@/components/ui/DocumentReportPanel';
 import { Input, Select, Textarea } from '@/components/ui/FormControls';
 import { ErrorState, ProcessingState, UncertaintyNotice } from '@/components/ui/StatePanels';
 import { WorkspaceStateGate } from '@/components/ui/WorkspaceStateGate';
 import { useToast } from '@/components/ui/Toast';
-import type { ClinicalDocument, DocumentLanguage, DocumentVersionStatus } from '@/types/clinical';
+import type {
+  ClinicalDocument,
+  DocumentLanguage,
+  DocumentProcessingStatus,
+  DocumentVersionStatus,
+} from '@/types/clinical';
 import { cn } from '@/lib/cn';
 
 interface QueuedFileItem {
@@ -23,7 +31,7 @@ interface QueuedFileItem {
   patientId: string;
   fileName: string;
   sizeLabel: string;
-  status: 'queued' | 'processing' | 'completed' | 'failed';
+  status: DocumentProcessingStatus;
   progress: number;
   stepText: string;
   errorText?: string;
@@ -99,6 +107,8 @@ export function UploadPage({
     backendError,
     activePatientId,
     setActivePatientId,
+    selectedDocumentId,
+    setSelectedDocumentId,
     uploadDocument,
   } = useMediTrace();
   const { pushToast } = useToast();
@@ -111,7 +121,9 @@ export function UploadPage({
   const [validationError, setValidationError] = useState<string | null>(null);
   const [queue, setQueue] = useState<QueuedFileItem[]>([]);
 
-  const failedLibraryDocs = snapshot.documents.filter((d) => d.processingStatus === 'failed');
+  const failedLibraryDocs = snapshot.documents.filter(
+    (d) => d.processingStatus === 'failed' || d.processingStatus === 'ocr_unavailable'
+  );
 
   if (isLoadingBackend || backendError || snapshot.patients.length === 0) {
     return (
@@ -226,16 +238,23 @@ export function UploadPage({
         mimeType: item.mimeType,
       });
 
+      const createdStatus = created.processingStatus;
+      setSelectedDocumentId(created.id);
+
       setQueue((prev) =>
         prev.map((q) =>
           q.localId === item.localId
             ? {
                 ...q,
-                status: created.processingStatus === 'failed' ? 'failed' : 'completed',
+                status: createdStatus,
                 progress: 100,
                 stepText:
-                  created.processingStatus === 'failed'
+                  createdStatus === 'failed'
                     ? 'Backend extraction reported failure'
+                    : createdStatus === 'ocr_unavailable'
+                    ? 'OCR and Vision LLM unavailable — text could not be read'
+                    : createdStatus === 'completed_no_report'
+                    ? 'Completed without readable report text — flagged for clinician review'
                     : 'Ingested, normalized & analyzed via FastAPI',
                 errorText: created.failureReason,
                 createdDocId: created.id,
@@ -244,16 +263,21 @@ export function UploadPage({
         )
       );
 
+      const isFailureOrUnavailable =
+        createdStatus === 'failed' || createdStatus === 'ocr_unavailable';
       pushToast({
-        tone: created.processingStatus === 'failed' ? 'error' : 'success',
+        tone: isFailureOrUnavailable ? 'error' : createdStatus === 'completed_no_report' ? 'info' : 'success',
         title:
-          created.processingStatus === 'failed'
+          createdStatus === 'failed'
             ? `Backend ingest failed: ${item.fileName}`
-            : `Live extraction completed: ${item.fileName}`,
+            : createdStatus === 'ocr_unavailable'
+            ? `OCR unavailable: ${item.fileName}`
+            : createdStatus === 'completed_no_report'
+            ? `No report text found: ${item.fileName}`
+            : `Extraction completed: ${item.fileName}`,
         description:
-          created.processingStatus === 'failed'
-            ? created.failureReason ?? 'Check clinical document payload.'
-            : 'Document saved to backend database and conflict findings refreshed.',
+          created.failureReason ??
+          'Document saved to backend database; view extracted text, structured items, and findings below.',
       });
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Backend ingest request failed';
@@ -479,39 +503,69 @@ export function UploadPage({
                   No files queued yet. Drop PNG, JPG, PDF, or TXT files above or paste clinical text.
                 </p>
               ) : (
-                queue.map((item) => (
-                  <div key={item.localId} className="rounded-lg border border-[#D9E1DC] bg-[#F9FBF9] p-3">
-                    {item.status === 'processing' || item.status === 'queued' ? (
-                      <ProcessingState
-                        title={`${item.fileName} (${item.sizeLabel})`}
-                        progress={item.progress}
-                        stepLabel={item.stepText}
-                        className="border-0 bg-transparent p-0"
-                      />
-                    ) : item.status === 'failed' ? (
-                      <ErrorState
-                        title={`Failed: ${item.fileName}`}
-                        description={item.errorText ?? item.stepText}
-                        onRetry={() => retryQueuedItem(item)}
-                        retryLabel="Retry with contrast enhancement"
-                        className="p-3"
-                      />
-                    ) : (
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="flex items-start gap-2">
-                          <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-[#2E7D32]" />
-                          <div>
-                            <p className="text-xs font-semibold text-[#142B29]">{item.fileName}</p>
-                            <p className="text-[11px] text-[#64736F]">
-                              {item.sizeLabel} • {item.stepText}
-                            </p>
+                queue.map((item) => {
+                  const linkedDoc = item.createdDocId
+                    ? snapshot.documents.find((d) => d.id === item.createdDocId)
+                    : undefined;
+                  const effectiveStatus = linkedDoc?.processingStatus ?? item.status;
+                  const docFactsCount = item.createdDocId
+                    ? snapshot.facts.filter((f) => f.documentId === item.createdDocId).length
+                    : undefined;
+                  const statusMeta = getDocumentStatusMeta(effectiveStatus, docFactsCount);
+                  const isSelected = Boolean(item.createdDocId && selectedDocumentId === item.createdDocId);
+
+                  return (
+                    <div
+                      key={item.localId}
+                      onClick={() => {
+                        if (item.createdDocId) setSelectedDocumentId(item.createdDocId);
+                      }}
+                      className={cn(
+                        'rounded-lg border p-3 transition-colors',
+                        item.createdDocId ? 'cursor-pointer' : '',
+                        isSelected
+                          ? 'border-[#142B29] bg-[#EFF5D4]/45'
+                          : 'border-[#D9E1DC] bg-[#F9FBF9]'
+                      )}
+                    >
+                      {effectiveStatus === 'processing' || effectiveStatus === 'queued' || effectiveStatus === 'pending' ? (
+                        <ProcessingState
+                          title={`${item.fileName} (${item.sizeLabel})`}
+                          progress={item.progress}
+                          stepLabel={item.stepText}
+                          className="border-0 bg-transparent p-0"
+                        />
+                      ) : effectiveStatus === 'failed' ? (
+                        <ErrorState
+                          title={`Failed: ${item.fileName}`}
+                          description={item.errorText ?? item.stepText}
+                          onRetry={() => retryQueuedItem(item)}
+                          retryLabel="Retry Upload"
+                          className="p-3"
+                        />
+                      ) : (
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="flex items-start gap-2">
+                            {effectiveStatus === 'ocr_unavailable' ? (
+                              <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-[#C62828]" />
+                            ) : effectiveStatus === 'completed_no_report' ? (
+                              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[#B26A00]" />
+                            ) : (
+                              <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-[#2E7D32]" />
+                            )}
+                            <div>
+                              <p className="text-xs font-semibold text-[#142B29]">{item.fileName}</p>
+                              <p className="text-[11px] text-[#64736F]">
+                                {item.sizeLabel} • {item.errorText ?? item.stepText}
+                              </p>
+                            </div>
                           </div>
+                          <Badge tone={statusMeta.tone}>{statusMeta.label}</Badge>
                         </div>
-                        <Badge tone="resolved">Indexed</Badge>
-                      </div>
-                    )}
-                  </div>
-                ))
+                      )}
+                    </div>
+                  );
+                })
               )}
             </CardContent>
           </Card>
@@ -519,8 +573,8 @@ export function UploadPage({
           <Card>
             <CardHeader>
               <div>
-                <CardTitle>Failed Documents in Workspace</CardTitle>
-                <CardDescription>Uploaded documents whose extraction failed and need re-upload</CardDescription>
+                <CardTitle>Failed or Unreadable Documents</CardTitle>
+                <CardDescription>Documents needing OCR configuration, clearer scans, or re-upload</CardDescription>
               </div>
             </CardHeader>
             <CardContent className="space-y-3">
@@ -546,10 +600,55 @@ export function UploadPage({
 
           <UncertaintyNotice
             title="Multimodal + Local OCR Pipeline"
-            description="Uploaded PNG/JPG/PDF/TXT files run directly against FastAPI: multimodal LLM extraction runs first when configured, with automatic local Windows OCR and offline clinical parsing fallback if the LLM API times out or hits quota."
+            description="Uploaded PNG/JPG/PDF/TXT files run directly against FastAPI: multimodal LLM extraction runs first when configured, with automatic local Tesseract / Windows OCR and offline clinical parsing fallback if the LLM API times out or hits quota."
           />
         </div>
       </div>
+
+      {/* Uploaded Report Results Inspector */}
+      {(() => {
+        const patientDocs = snapshot.documents.filter((d) => d.patientId === targetPatientId);
+        const reportDoc =
+          patientDocs.find((d) => d.id === selectedDocumentId) ??
+          patientDocs[patientDocs.length - 1];
+        if (!reportDoc) return null;
+        const docFacts = snapshot.facts.filter((f) => f.documentId === reportDoc.id);
+        const docAlerts = snapshot.alerts.filter(
+          (a) =>
+            a.patientId === reportDoc.patientId &&
+            a.evidenceRefs.some((ev) => ev.documentId === reportDoc.id)
+        );
+        return (
+          <div className="space-y-3 pt-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-base font-bold text-[#142B29]">
+                Uploaded Report Inspection
+              </h2>
+              {patientDocs.length > 1 ? (
+                <div className="flex flex-wrap gap-1.5">
+                  {patientDocs.map((d) => (
+                    <Button
+                      key={d.id}
+                      variant={d.id === reportDoc.id ? 'primary' : 'secondary'}
+                      size="sm"
+                      onClick={() => setSelectedDocumentId(d.id)}
+                    >
+                      {d.title}
+                    </Button>
+                  ))}
+                </div>
+              ) : null}
+            </div>
+            <DocumentReportPanel
+              document={reportDoc}
+              facts={docFacts}
+              alerts={docAlerts}
+              onNavigate={onNavigate}
+              onSelectForEvidence={setSelectedDocumentId}
+            />
+          </div>
+        );
+      })()}
     </div>
   );
 }

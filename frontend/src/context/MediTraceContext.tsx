@@ -518,11 +518,24 @@ export function MediTraceProvider({ children }: { children: ReactNode }) {
             language: input.language,
             versionStatus: input.versionStatus,
             versionLabel: 'v1 Extracted (Live)',
-            processingStatus:
-              ingest.document.processing_status === 'failed' ? 'failed' : 'completed',
-            ocrConfidence: 0.96,
+            processingStatus: ingest.document.processing_status,
+            ocrConfidence: ingest.document.text_quality ?? 0.0,
+            rawText: ingest.document.raw_text ?? undefined,
+            textQuality: ingest.document.text_quality ?? undefined,
+            extractorUsed: ingest.document.extractor_used ?? undefined,
+            extractionNotes: ingest.document.extraction_notes,
+            failureReason: ingest.document.failure_reason ?? undefined,
             pageCount: 1,
-            pages: [],
+            pages: ingest.document.raw_text
+              ? [
+                  {
+                    pageNumber: 1,
+                    sectionTitle: `${input.documentType} (${ingest.document.document_id})`,
+                    rawText: ingest.document.raw_text,
+                    highlights: [],
+                  },
+                ]
+              : [],
           }
         );
       } finally {

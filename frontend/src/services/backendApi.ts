@@ -46,7 +46,13 @@ export type BackendDocumentType =
   | 'clinical_record'
   | 'imaging_report';
 
-export type BackendProcessingStatus = 'pending' | 'processing' | 'completed' | 'failed';
+export type BackendProcessingStatus =
+  | 'pending'
+  | 'processing'
+  | 'completed'
+  | 'completed_no_report'
+  | 'ocr_unavailable'
+  | 'failed';
 
 export type BackendFindingType =
   | 'allergy_conflict'
@@ -137,6 +143,18 @@ export interface BackendDocumentResponse {
   original_filename: string;
   upload_date: string;
   processing_status: BackendProcessingStatus;
+  raw_text?: string | null;
+  text_quality?: number | null;
+  extractor_used?: string | null;
+  extraction_notes?: string[];
+  failure_reason?: string | null;
+}
+
+export interface BackendDocumentDetailResponse {
+  document: BackendDocumentResponse;
+  extracted: BackendDocumentIngestResponse['extracted'];
+  findings_count: number;
+  findings: BackendFinding[];
 }
 
 export interface BackendDocumentIngestResponse {
@@ -283,6 +301,15 @@ export const backendApi = {
         method: 'POST',
         body: JSON.stringify(payload),
       }
+    );
+  },
+
+  getDocumentDetail(
+    patientId: string,
+    documentId: string
+  ): Promise<BackendDocumentDetailResponse> {
+    return requestJson<BackendDocumentDetailResponse>(
+      `/api/v1/patients/${encodeURIComponent(patientId)}/documents/${encodeURIComponent(documentId)}`
     );
   },
 

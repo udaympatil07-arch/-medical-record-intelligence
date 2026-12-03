@@ -2,7 +2,14 @@ export type DocumentLanguage = 'English' | 'Spanish' | 'Hindi' | 'French';
 
 export type DocumentVersionStatus = 'original' | 'revised' | 'duplicate' | 'superseded';
 
-export type DocumentProcessingStatus = 'queued' | 'processing' | 'completed' | 'failed';
+export type DocumentProcessingStatus =
+  | 'queued'
+  | 'pending'
+  | 'processing'
+  | 'completed'
+  | 'completed_no_report'
+  | 'ocr_unavailable'
+  | 'failed';
 
 export type FactCategory =
   | 'condition'
@@ -84,6 +91,10 @@ export interface ClinicalDocument {
   duplicateOfDocId?: string;
   processingStatus: DocumentProcessingStatus;
   ocrConfidence: number;
+  rawText?: string;
+  textQuality?: number;
+  extractorUsed?: string;
+  extractionNotes?: string[];
   failureReason?: string;
   pageCount: number;
   pages: DocumentPage[];

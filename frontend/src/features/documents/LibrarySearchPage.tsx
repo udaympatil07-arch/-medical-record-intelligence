@@ -13,6 +13,7 @@ import type { NavRouteId } from '@/components/layout/AppShell';
 import { Badge, type BadgeTone } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/Card';
+import { getDocumentStatusMeta } from '@/components/ui/DocumentReportPanel';
 import { SourceMarker } from '@/components/ui/EvidenceTrail';
 import { Input, Select } from '@/components/ui/FormControls';
 import { EmptyState, UncertaintyNotice } from '@/components/ui/StatePanels';
@@ -26,7 +27,6 @@ import {
   TableRow,
   TableContainer,
 } from '@/components/ui/Table';
-import { useToast } from '@/components/ui/Toast';
 import type { DocumentVersionStatus } from '@/types/clinical';
 
 const versionBadgeMap: Record<DocumentVersionStatus, { tone: BadgeTone; label: string }> = {
@@ -60,9 +60,7 @@ export function LibrarySearchPage({
     setActivePatientId,
     setSelectedDocumentId,
     setSelectedFactId,
-    retryFailedDocument,
   } = useMediTrace();
-  const { pushToast } = useToast();
 
   const [nlQuery, setNlQuery] = useState('');
   const [scope, setScope] = useState<'active' | 'all'>('all');
@@ -124,13 +122,13 @@ export function LibrarySearchPage({
           <div className="flex items-center gap-2">
             <FileSearch className="h-5 w-5 text-[#142B29]" />
             <div>
-              <CardTitle>Natural-Language Medical-Record Search (Synthetic Results)</CardTitle>
+              <CardTitle>Natural-Language Medical-Record Search</CardTitle>
               <CardDescription>
-                Searches extracted facts, normalised terms, multilingual translations, and source excerpts locally.
+                Searches extracted facts, normalised terms, and source excerpts across uploaded patient records.
               </CardDescription>
             </div>
           </div>
-          <Badge tone="uncertain">Simulated Query Engine</Badge>
+          <Badge tone="teal">Live Workspace Index</Badge>
         </CardHeader>
         <CardContent className="space-y-4">
           <div className="grid grid-cols-1 gap-3 md:grid-cols-12">
@@ -330,42 +328,40 @@ export function LibrarySearchPage({
                           <p className="mt-0.5 text-[11px] text-[#64736F]">{doc.versionLabel}</p>
                         </TableCell>
                         <TableCell>
-                          {doc.processingStatus === 'failed' ? (
-                            <div className="space-y-1">
-                              <Badge tone="high" showDefaultIcon>
-                                Failed ({Math.round(doc.ocrConfidence * 100)}%)
-                              </Badge>
-                              <p className="max-w-[210px] text-[11px] text-[#9E1C1C]">
-                                {doc.failureReason}
-                              </p>
-                            </div>
-                          ) : (
-                            <div className="space-y-0.5">
-                              <Badge tone="resolved" showDefaultIcon>
-                                Completed
-                              </Badge>
-                              <p className="font-mono text-[11px] text-[#64736F]">
-                                OCR {Math.round(doc.ocrConfidence * 100)}%
-                              </p>
-                            </div>
-                          )}
+                          {(() => {
+                            const docFactCount = snapshot.facts.filter((f) => f.documentId === doc.id).length;
+                            const statusMeta = getDocumentStatusMeta(doc.processingStatus, docFactCount);
+                            return (
+                              <div className="space-y-0.5">
+                                <Badge tone={statusMeta.tone} showDefaultIcon>
+                                  {statusMeta.label}
+                                </Badge>
+                                <p className="font-mono text-[11px] text-[#64736F]">
+                                  Quality {Math.round(doc.ocrConfidence * 100)}%
+                                  {doc.extractorUsed ? ` · ${doc.extractorUsed}` : ''}
+                                </p>
+                                {doc.failureReason ? (
+                                  <p className="max-w-[230px] text-[11px] text-[#7D4A00]">
+                                    {doc.failureReason}
+                                  </p>
+                                ) : null}
+                              </div>
+                            );
+                          })()}
                         </TableCell>
                         <TableCell className="text-right whitespace-nowrap">
-                          {doc.processingStatus === 'failed' ? (
+                          {doc.processingStatus === 'failed' || doc.processingStatus === 'ocr_unavailable' ? (
                             <Button
                               variant="secondary"
                               size="sm"
                               onClick={() => {
-                                retryFailedDocument(doc.id);
-                                pushToast({
-                                  tone: 'success',
-                                  title: 'OCR Retry Succeeded (Simulated)',
-                                  description: `${doc.title} is now ready to inspect.`,
-                                });
+                                setActivePatientId(doc.patientId);
+                                setSelectedDocumentId(doc.id);
+                                onNavigate('upload');
                               }}
                               icon={<RefreshCw className="h-3.5 w-3.5" />}
                             >
-                              Retry OCR
+                              Re-upload
                             </Button>
                           ) : (
                             <Button

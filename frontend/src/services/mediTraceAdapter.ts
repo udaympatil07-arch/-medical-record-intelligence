@@ -7,6 +7,7 @@ import {
   type BackendFindingType,
   type BackendPatientSummary,
   type BackendPatientUnifiedSummaryResponse,
+  type BackendProcessingStatus,
   type BackendReferenceCoverageResponse,
 } from '@/services/backendApi';
 import type {
@@ -20,6 +21,7 @@ import type {
   DetectiveCase,
   DiagnosticContext,
   DocumentLanguage,
+  DocumentProcessingStatus,
   DocumentVersionStatus,
   EvolutionChangeItem,
   FactCategory,
@@ -152,6 +154,25 @@ function mapBackendDocTypeToFrontend(
   }
 }
 
+function mapBackendStatusToFrontend(statusRaw: string): DocumentProcessingStatus {
+  const s = statusRaw.trim().toLowerCase() as BackendProcessingStatus;
+  switch (s) {
+    case 'pending':
+      return 'pending';
+    case 'processing':
+      return 'processing';
+    case 'completed_no_report':
+      return 'completed_no_report';
+    case 'ocr_unavailable':
+      return 'ocr_unavailable';
+    case 'failed':
+      return 'failed';
+    case 'completed':
+    default:
+      return 'completed';
+  }
+}
+
 function mapFindingTypeToAlertType(findingType: BackendFindingType): AlertType {
   switch (findingType) {
     case 'allergy_conflict':
@@ -273,16 +294,22 @@ function mapBackendSummaryToBundle(summary: BackendPatientUnifiedSummaryResponse
       const filename = String(item.details.original_filename ?? item.title);
       const docTypeLabel = mapBackendDocTypeToFrontend(item.document_type);
       const statusRaw = String(item.details.processing_status ?? 'completed');
-      const procStatus =
-        statusRaw === 'failed'
-          ? 'failed'
-          : statusRaw === 'processing'
-          ? 'processing'
-          : statusRaw === 'pending'
-          ? 'queued'
-          : 'completed';
+      const procStatus = mapBackendStatusToFrontend(statusRaw);
+      const storedRawText =
+        typeof item.details.raw_text === 'string' && item.details.raw_text.trim().length > 0
+          ? item.details.raw_text
+          : undefined;
+      const textQuality =
+        typeof item.details.text_quality === 'number' ? item.details.text_quality : undefined;
+      const extractorUsed =
+        typeof item.details.extractor_used === 'string' ? item.details.extractor_used : undefined;
+      const extractionNotes = Array.isArray(item.details.extraction_notes)
+        ? item.details.extraction_notes.map(String)
+        : undefined;
+      const failureReason =
+        typeof item.details.failure_reason === 'string' ? item.details.failure_reason : undefined;
       const docLines = linesByDoc.get(item.document_id) ?? [item.summary];
-      const rawText = docLines.join('\n');
+      const rawText = storedRawText ?? docLines.join('\n');
 
       docTitleMap.set(item.document_id, filename);
       documents.push({
@@ -292,12 +319,17 @@ function mapBackendSummaryToBundle(summary: BackendPatientUnifiedSummaryResponse
         documentType: docTypeLabel,
         date: item.event_date,
         facility: extractFacilityFromFilename(filename),
-        author: 'Backend Ingested Record',
+        author: extractorUsed ? `Extractor: ${extractorUsed}` : 'Backend Ingested Record',
         language: 'English',
         versionStatus: 'original',
         versionLabel: 'FastAPI Record',
         processingStatus: procStatus,
-        ocrConfidence: 0.96,
+        ocrConfidence: textQuality ?? (procStatus === 'completed' ? 0.96 : 0.0),
+        rawText: storedRawText,
+        textQuality,
+        extractorUsed,
+        extractionNotes,
+        failureReason,
         pageCount: 1,
         pages: [
           {
@@ -688,13 +720,30 @@ class MediTraceBackendAdapter implements MediTraceDataAdapter {
 
   async uploadLiveDocument(input: UploadDocumentInput) {
     const text = input.sampleContent?.trim() ?? '';
-    const ingest = await backendApi.ingestDocument(input.patientId, {
+    let ingest = await backendApi.ingestDocument(input.patientId, {
       document_type: mapFrontendDocTypeToBackend(input.documentType),
       document_text: text,
       original_filename: input.fileName,
       file_base64: input.fileBase64,
       mime_type: input.mimeType,
     });
+
+    // Poll until asynchronous processing settles if backend returns pending/processing.
+    let status = ingest.processing_status;
+    for (let attempt = 0; attempt < 30 && (status === 'pending' || status === 'processing'); attempt++) {
+      await new Promise((resolve) => window.setTimeout(resolve, 1000));
+      const detail = await backendApi.getDocumentDetail(input.patientId, ingest.document.document_id);
+      status = detail.document.processing_status;
+      ingest = {
+        ...ingest,
+        document: detail.document,
+        processing_status: status,
+        extracted: detail.extracted,
+        findings_count: detail.findings_count,
+        findings: detail.findings,
+      };
+    }
+
     const bundle = await this.fetchPatientBundle(input.patientId);
     return { ingest, bundle };
   }

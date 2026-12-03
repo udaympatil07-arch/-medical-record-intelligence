@@ -19,6 +19,7 @@ import { Badge, type BadgeTone } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/Card';
 import { Dialog } from '@/components/ui/Dialog';
+import { DocumentReportPanel, getDocumentStatusMeta } from '@/components/ui/DocumentReportPanel';
 import { SourceMarker } from '@/components/ui/EvidenceTrail';
 import { Input, Textarea } from '@/components/ui/FormControls';
 import { EmptyState, UncertaintyNotice } from '@/components/ui/StatePanels';
@@ -787,48 +788,72 @@ export function PatientWorkspacePage({
 
       {/* Tab 6: Patient Documents */}
       {activeTab === 'documents' ? (
-        <Card>
-          <CardHeader>
-            <div>
-              <CardTitle>Documents Linked to {patient.name}</CardTitle>
-              <CardDescription>Multilingual originals, revised addenda, duplicates, and quarantined items</CardDescription>
-            </div>
-            <Button variant="primary" size="sm" onClick={() => onNavigate('upload')}>
-              Upload New Document
-            </Button>
-          </CardHeader>
-          <div className="divide-y divide-[#E6ECE8]">
-            {patientDocs.map((d) => (
-              <div
-                key={d.id}
-                className="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5 hover:bg-[#F9FBF9]"
-              >
-                <div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-sm font-semibold text-[#142B29]">{d.title}</span>
-                    <Badge tone={d.versionStatus === 'revised' ? 'teal' : d.versionStatus === 'duplicate' ? 'medium' : 'navy'}>
-                      {d.versionLabel}
-                    </Badge>
-                    <Badge tone="neutral">{d.language}</Badge>
-                  </div>
-                  <p className="mt-0.5 font-mono text-xs text-[#64736F]">
-                    {d.date} · {d.facility} · OCR {Math.round(d.ocrConfidence * 100)}% · {d.pageCount} page(s)
-                  </p>
-                </div>
-                <Button
-                  variant="outline-teal"
-                  size="sm"
-                  onClick={() => {
-                    setSelectedDocumentId(d.id);
-                    onNavigate('evidence');
-                  }}
-                >
-                  Open in Evidence Viewer
-                </Button>
+        <div className="space-y-4">
+          <Card>
+            <CardHeader>
+              <div>
+                <CardTitle>Documents Linked to {patient.name}</CardTitle>
+                <CardDescription>
+                  Uploaded clinical documents, OCR quality scores, extracted raw text, and report status
+                </CardDescription>
               </div>
-            ))}
-          </div>
-        </Card>
+              <Button variant="primary" size="sm" onClick={() => onNavigate('upload')}>
+                Upload New Document
+              </Button>
+            </CardHeader>
+            <div className="divide-y divide-[#E6ECE8]">
+              {patientDocs.map((d) => {
+                const docFactCount = patientFacts.filter((f) => f.documentId === d.id).length;
+                const statusMeta = getDocumentStatusMeta(d.processingStatus, docFactCount);
+                return (
+                  <div
+                    key={d.id}
+                    className="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5 hover:bg-[#F9FBF9]"
+                  >
+                    <div className="space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-sm font-semibold text-[#142B29]">{d.title}</span>
+                        <Badge tone={statusMeta.tone} showDefaultIcon>
+                          {statusMeta.label}
+                        </Badge>
+                        {d.extractorUsed ? <Badge tone="neutral">{d.extractorUsed}</Badge> : null}
+                      </div>
+                      <p className="font-mono text-xs text-[#64736F]">
+                        {d.date} · {d.documentType} · Text quality {Math.round(d.ocrConfidence * 100)}%
+                      </p>
+                      {d.failureReason ? (
+                        <p className="text-xs text-[#7D4A00]">{d.failureReason}</p>
+                      ) : null}
+                    </div>
+                    <Button
+                      variant="outline-teal"
+                      size="sm"
+                      onClick={() => {
+                        setSelectedDocumentId(d.id);
+                        onNavigate('evidence');
+                      }}
+                    >
+                      Open in Evidence Viewer
+                    </Button>
+                  </div>
+                );
+              })}
+            </div>
+          </Card>
+
+          {patientDocs.map((d) => (
+            <DocumentReportPanel
+              key={d.id}
+              document={d}
+              facts={patientFacts.filter((f) => f.documentId === d.id)}
+              alerts={patientAlerts.filter((a) =>
+                a.evidenceRefs.some((ev) => ev.documentId === d.id)
+              )}
+              onNavigate={onNavigate}
+              onSelectForEvidence={setSelectedDocumentId}
+            />
+          ))}
+        </div>
       ) : null}
 
       {/* Tab 7: Patient Review & Audit History */}
