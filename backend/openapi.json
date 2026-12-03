@@ -1,0 +1,3524 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Intelligent Medical Record Analysis Platform",
+    "description": "Backend foundation for Intelligent Medical Record Analysis and Diagnostic Conflict Detection. Designed to support evidence-backed medical record review without making independent diagnoses or treatment decisions.",
+    "version": "0.1.0"
+  },
+  "paths": {
+    "/api/v1/health": {
+      "get": {
+        "tags": [
+          "Health"
+        ],
+        "summary": "Service and database health check",
+        "description": "Verify the API service is running and the database connection responds.",
+        "operationId": "health_check_api_v1_health_get",
+        "responses": {
+          "200": {
+            "description": "API and database are healthy.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HealthResponse"
+                },
+                "example": {
+                  "status": "healthy",
+                  "app_name": "Intelligent Medical Record Analysis Platform",
+                  "version": "0.1.0",
+                  "environment": "development",
+                  "database": "connected",
+                  "timestamp": "2026-12-03T12:00:00Z"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Database connectivity check failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "error_code": "HTTP_503",
+                  "message": "Database connection check failed.",
+                  "details": [],
+                  "timestamp": "2026-12-03T12:00:00Z"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/patients": {
+      "get": {
+        "tags": [
+          "Patients"
+        ],
+        "summary": "List patients",
+        "description": "Retrieve a paginated, optionally filtered list of patient records.",
+        "operationId": "get_patients_api_v1_patients_get",
+        "parameters": [
+          {
+            "name": "skip",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Number of records to skip.",
+              "default": 0,
+              "title": "Skip"
+            },
+            "description": "Number of records to skip."
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 100,
+              "minimum": 1,
+              "description": "Maximum records to return.",
+              "default": 50,
+              "title": "Limit"
+            },
+            "description": "Maximum records to return."
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Optional case-insensitive substring filter on patient_id or full_name.",
+              "title": "Search"
+            },
+            "description": "Optional case-insensitive substring filter on patient_id or full_name."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Paginated patient list.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PatientListResponse"
+                },
+                "example": {
+                  "total": 20,
+                  "skip": 0,
+                  "limit": 50,
+                  "patients": [
+                    {
+                      "id": 1,
+                      "patient_id": "PAT-SYNTH-001",
+                      "full_name": "Alex Mercer",
+                      "date_of_birth": "1985-04-12",
+                      "gender": "Male",
+                      "created_at": "2026-12-03T05:11:32Z",
+                      "document_count": 3
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error in path or query parameters.",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error_code": "VALIDATION_ERROR",
+                  "message": "Request validation failed.",
+                  "details": [
+                    {
+                      "location": "query.limit",
+                      "message": "Input should be greater than or equal to 1",
+                      "type": "greater_than_equal"
+                    }
+                  ],
+                  "timestamp": "2026-12-03T12:00:00Z"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/patients/{patient_id}": {
+      "get": {
+        "tags": [
+          "Patients"
+        ],
+        "summary": "Get patient by ID",
+        "description": "Retrieve a single patient and their associated medical document metadata.",
+        "operationId": "get_patient_api_v1_patients__patient_id__get",
+        "parameters": [
+          {
+            "name": "patient_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Patient Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Detailed patient profile with document metadata.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PatientDetailResponse"
+                },
+                "example": {
+                  "id": 1,
+                  "patient_id": "PAT-SYNTH-001",
+                  "full_name": "Alex Mercer",
+                  "date_of_birth": "1985-04-12",
+                  "gender": "Male",
+                  "created_at": "2026-12-03T05:11:32Z",
+                  "documents": [
+                    {
+                      "id": 1,
+                      "document_id": "DOC-SYNTH-001",
+                      "patient_id": "PAT-SYNTH-001",
+                      "document_type": "clinical_record",
+                      "original_filename": "2024-03-14_northbridge_family_clinic_clinical_record.pdf",
+                      "upload_date": "2024-03-14T09:00:00Z",
+                      "processing_status": "completed"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Patient was not found.",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error_code": "HTTP_404",
+                  "message": "Patient 'PAT-SYNTH-999' was not found.",
+                  "details": [],
+                  "timestamp": "2026-12-03T12:00:00Z"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error in path or query parameters.",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error_code": "VALIDATION_ERROR",
+                  "message": "Request validation failed.",
+                  "details": [
+                    {
+                      "location": "query.limit",
+                      "message": "Input should be greater than or equal to 1",
+                      "type": "greater_than_equal"
+                    }
+                  ],
+                  "timestamp": "2026-12-03T12:00:00Z"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/patients/{patient_id}/medications": {
+      "get": {
+        "tags": [
+          "Patients"
+        ],
+        "summary": "List patient medications",
+        "description": "Retrieve paginated, optionally filtered medication records for a patient.",
+        "operationId": "get_patient_medications_api_v1_patients__patient_id__medications_get",
+        "parameters": [
+          {
+            "name": "patient_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Patient Id"
+            }
+          },
+          {
+            "name": "skip",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Number of records to skip.",
+              "default": 0,
+              "title": "Skip"
+            },
+            "description": "Number of records to skip."
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 100,
+              "minimum": 1,
+              "description": "Maximum records to return.",
+              "default": 50,
+              "title": "Limit"
+            },
+            "description": "Maximum records to return."
+          },
+          {
+            "name": "drug_name",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Optional case-insensitive substring filter on raw drug_name.",
+              "title": "Drug Name"
+            },
+            "description": "Optional case-insensitive substring filter on raw drug_name."
+          },
+          {
+            "name": "normalized_name",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Optional exact filter on normalized canonical drug name.",
+              "title": "Normalized Name"
+            },
+            "description": "Optional exact filter on normalized canonical drug name."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Paginated list of patient medications.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PatientMedicationsResponse"
+                },
+                "example": {
+                  "patient_id": "PAT-SYNTH-001",
+                  "total": 1,
+                  "skip": 0,
+                  "limit": 50,
+                  "medications": [
+                    {
+                      "id": 1,
+                      "patient_id": "PAT-SYNTH-001",
+                      "document_id": "DOC-SYNTH-003",
+                      "drug_name": "Amoxicillin",
+                      "normalized_name": "amoxicillin",
+                      "dose_value": 500.0,
+                      "dose_unit": "mg",
+                      "frequency": "three times daily",
+                      "start_date": "2026-01-18",
+                      "prescriber": "Dr. Evelyn Reed"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Patient was not found.",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error_code": "HTTP_404",
+                  "message": "Patient 'PAT-SYNTH-999' was not found.",
+                  "details": [],
+                  "timestamp": "2026-12-03T12:00:00Z"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error in path or query parameters.",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error_code": "VALIDATION_ERROR",
+                  "message": "Request validation failed.",
+                  "details": [
+                    {
+                      "location": "query.limit",
+                      "message": "Input should be greater than or equal to 1",
+                      "type": "greater_than_equal"
+                    }
+                  ],
+                  "timestamp": "2026-12-03T12:00:00Z"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/patients/{patient_id}/labs": {
+      "get": {
+        "tags": [
+          "Patients"
+        ],
+        "summary": "List patient lab results",
+        "description": "Retrieve paginated, optionally filtered laboratory results for a patient.",
+        "operationId": "get_patient_labs_api_v1_patients__patient_id__labs_get",
+        "parameters": [
+          {
+            "name": "patient_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Patient Id"
+            }
+          },
+          {
+            "name": "skip",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Number of records to skip.",
+              "default": 0,
+              "title": "Skip"
+            },
+            "description": "Number of records to skip."
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 100,
+              "minimum": 1,
+              "description": "Maximum records to return.",
+              "default": 50,
+              "title": "Limit"
+            },
+            "description": "Maximum records to return."
+          },
+          {
+            "name": "test_name",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Optional case-insensitive substring filter on test_name.",
+              "title": "Test Name"
+            },
+            "description": "Optional case-insensitive substring filter on test_name."
+          },
+          {
+            "name": "date_from",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Optional inclusive lower bound on result_date (YYYY-MM-DD).",
+              "title": "Date From"
+            },
+            "description": "Optional inclusive lower bound on result_date (YYYY-MM-DD)."
+          },
+          {
+            "name": "date_to",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Optional inclusive upper bound on result_date (YYYY-MM-DD).",
+              "title": "Date To"
+            },
+            "description": "Optional inclusive upper bound on result_date (YYYY-MM-DD)."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Paginated list of patient laboratory results.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PatientLabsResponse"
+                },
+                "example": {
+                  "patient_id": "PAT-SYNTH-004",
+                  "total": 2,
+                  "skip": 0,
+                  "limit": 50,
+                  "labs": [
+                    {
+                      "id": 4,
+                      "patient_id": "PAT-SYNTH-004",
+                      "document_id": "DOC-SYNTH-011",
+                      "test_name": "Fasting Glucose",
+                      "value": 6.2,
+                      "unit": "mmol/L",
+                      "normalized_value": 6.2,
+                      "normalized_unit": "mmol/L",
+                      "reference_low": 3.9,
+                      "reference_high": 5.5,
+                      "result_date": "2026-02-10"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Patient was not found.",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error_code": "HTTP_404",
+                  "message": "Patient 'PAT-SYNTH-999' was not found.",
+                  "details": [],
+                  "timestamp": "2026-12-03T12:00:00Z"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error in path or query parameters.",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error_code": "VALIDATION_ERROR",
+                  "message": "Request validation failed.",
+                  "details": [
+                    {
+                      "location": "query.limit",
+                      "message": "Input should be greater than or equal to 1",
+                      "type": "greater_than_equal"
+                    }
+                  ],
+                  "timestamp": "2026-12-03T12:00:00Z"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/patients/{patient_id}/diagnoses": {
+      "get": {
+        "tags": [
+          "Patients"
+        ],
+        "summary": "List patient diagnoses",
+        "description": "Retrieve paginated, optionally filtered diagnoses for a patient.",
+        "operationId": "get_patient_diagnoses_api_v1_patients__patient_id__diagnoses_get",
+        "parameters": [
+          {
+            "name": "patient_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Patient Id"
+            }
+          },
+          {
+            "name": "skip",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Number of records to skip.",
+              "default": 0,
+              "title": "Skip"
+            },
+            "description": "Number of records to skip."
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 100,
+              "minimum": 1,
+              "description": "Maximum records to return.",
+              "default": 50,
+              "title": "Limit"
+            },
+            "description": "Maximum records to return."
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/DiagnosisStatus"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Optional filter by diagnosis lifecycle status (active, revised, resolved).",
+              "title": "Status"
+            },
+            "description": "Optional filter by diagnosis lifecycle status (active, revised, resolved)."
+          },
+          {
+            "name": "name",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Optional case-insensitive substring filter on diagnosis name.",
+              "title": "Name"
+            },
+            "description": "Optional case-insensitive substring filter on diagnosis name."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Paginated list of patient diagnoses.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PatientDiagnosesResponse"
+                },
+                "example": {
+                  "patient_id": "PAT-SYNTH-005",
+                  "total": 2,
+                  "skip": 0,
+                  "limit": 50,
+                  "diagnoses": [
+                    {
+                      "id": 6,
+                      "patient_id": "PAT-SYNTH-005",
+                      "document_id": "DOC-SYNTH-014",
+                      "name": "Type 2 Diabetes Mellitus",
+                      "status": "revised",
+                      "recorded_date": "2026-01-29"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Patient was not found.",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error_code": "HTTP_404",
+                  "message": "Patient 'PAT-SYNTH-999' was not found.",
+                  "details": [],
+                  "timestamp": "2026-12-03T12:00:00Z"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error in path or query parameters.",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error_code": "VALIDATION_ERROR",
+                  "message": "Request validation failed.",
+                  "details": [
+                    {
+                      "location": "query.limit",
+                      "message": "Input should be greater than or equal to 1",
+                      "type": "greater_than_equal"
+                    }
+                  ],
+                  "timestamp": "2026-12-03T12:00:00Z"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/patients/{patient_id}/allergies": {
+      "get": {
+        "tags": [
+          "Patients"
+        ],
+        "summary": "List patient allergies",
+        "description": "Retrieve paginated, optionally filtered allergies for a patient.",
+        "operationId": "get_patient_allergies_api_v1_patients__patient_id__allergies_get",
+        "parameters": [
+          {
+            "name": "patient_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Patient Id"
+            }
+          },
+          {
+            "name": "skip",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Number of records to skip.",
+              "default": 0,
+              "title": "Skip"
+            },
+            "description": "Number of records to skip."
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 100,
+              "minimum": 1,
+              "description": "Maximum records to return.",
+              "default": 50,
+              "title": "Limit"
+            },
+            "description": "Maximum records to return."
+          },
+          {
+            "name": "severity",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Optional case-insensitive severity filter (e.g. severe, moderate, mild, none).",
+              "title": "Severity"
+            },
+            "description": "Optional case-insensitive severity filter (e.g. severe, moderate, mild, none)."
+          },
+          {
+            "name": "substance",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Optional case-insensitive substring filter on allergy substance.",
+              "title": "Substance"
+            },
+            "description": "Optional case-insensitive substring filter on allergy substance."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Paginated list of patient allergies.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PatientAllergiesResponse"
+                },
+                "example": {
+                  "patient_id": "PAT-SYNTH-001",
+                  "total": 1,
+                  "skip": 0,
+                  "limit": 50,
+                  "allergies": [
+                    {
+                      "id": 1,
+                      "patient_id": "PAT-SYNTH-001",
+                      "document_id": "DOC-SYNTH-001",
+                      "substance": "Penicillin",
+                      "reaction": "Anaphylaxis and generalized urticaria",
+                      "severity": "severe",
+                      "recorded_date": "2024-03-14"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Patient was not found.",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error_code": "HTTP_404",
+                  "message": "Patient 'PAT-SYNTH-999' was not found.",
+                  "details": [],
+                  "timestamp": "2026-12-03T12:00:00Z"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error in path or query parameters.",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error_code": "VALIDATION_ERROR",
+                  "message": "Request validation failed.",
+                  "details": [
+                    {
+                      "location": "query.limit",
+                      "message": "Input should be greater than or equal to 1",
+                      "type": "greater_than_equal"
+                    }
+                  ],
+                  "timestamp": "2026-12-03T12:00:00Z"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/patients/{patient_id}/findings": {
+      "get": {
+        "tags": [
+          "Patients"
+        ],
+        "summary": "List patient findings",
+        "description": "Retrieve paginated, optionally filtered findings and supporting document evidence.",
+        "operationId": "get_patient_findings_api_v1_patients__patient_id__findings_get",
+        "parameters": [
+          {
+            "name": "patient_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Patient Id"
+            }
+          },
+          {
+            "name": "skip",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Number of records to skip.",
+              "default": 0,
+              "title": "Skip"
+            },
+            "description": "Number of records to skip."
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 100,
+              "minimum": 1,
+              "description": "Maximum records to return.",
+              "default": 50,
+              "title": "Limit"
+            },
+            "description": "Maximum records to return."
+          },
+          {
+            "name": "severity",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Optional case-insensitive severity filter (critical, high, medium, low).",
+              "title": "Severity"
+            },
+            "description": "Optional case-insensitive severity filter (critical, high, medium, low)."
+          },
+          {
+            "name": "finding_type",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/FindingType"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Optional filter by FindingType category.",
+              "title": "Finding Type"
+            },
+            "description": "Optional filter by FindingType category."
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Optional filter by finding status (e.g. needs_clinician_review).",
+              "title": "Status"
+            },
+            "description": "Optional filter by finding status (e.g. needs_clinician_review)."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Paginated list of flagged findings with supporting evidence.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PatientFindingsResponse"
+                },
+                "example": {
+                  "patient_id": "PAT-SYNTH-001",
+                  "total": 1,
+                  "skip": 0,
+                  "limit": 50,
+                  "findings": [
+                    {
+                      "id": 1,
+                      "patient_id": "PAT-SYNTH-001",
+                      "finding_type": "allergy_conflict",
+                      "severity": "critical",
+                      "confidence": 0.96,
+                      "explanation": "Possible allergy conflict: prescribed Amoxicillin (normalized: amoxicillin) conflicts or cross-reacts with a documented severe 'Penicillin' allergy recorded on 2024-03-14. Needs clinician review.",
+                      "status": "needs_clinician_review",
+                      "created_at": "2026-12-03T05:11:32Z",
+                      "evidence": [
+                        {
+                          "id": 1,
+                          "finding_id": 1,
+                          "document_id": "DOC-SYNTH-001",
+                          "record_type": "allergy",
+                          "record_id": 1,
+                          "excerpt": "Allergy: Penicillin \u2014 Reaction: Anaphylaxis and generalized urticaria (severe, 2024-03-14)."
+                        }
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Patient was not found.",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error_code": "HTTP_404",
+                  "message": "Patient 'PAT-SYNTH-999' was not found.",
+                  "details": [],
+                  "timestamp": "2026-12-03T12:00:00Z"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error in path or query parameters.",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error_code": "VALIDATION_ERROR",
+                  "message": "Request validation failed.",
+                  "details": [
+                    {
+                      "location": "query.limit",
+                      "message": "Input should be greater than or equal to 1",
+                      "type": "greater_than_equal"
+                    }
+                  ],
+                  "timestamp": "2026-12-03T12:00:00Z"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/patients/{patient_id}/documents": {
+      "post": {
+        "tags": [
+          "Documents"
+        ],
+        "summary": "Ingest a patient medical document, extract records, normalize, and analyze conflicts",
+        "description": "Ingest document text, extract clinical entities with provenance, and update findings.",
+        "operationId": "upload_patient_document_api_v1_patients__patient_id__documents_post",
+        "parameters": [
+          {
+            "name": "patient_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Patient Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DocumentIngestRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Document ingested, structured records extracted, normalized, and analyzed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DocumentIngestResponse"
+                },
+                "example": {
+                  "document": {
+                    "id": 61,
+                    "document_id": "DOC-ING-A1B2C3D4E5",
+                    "patient_id": "PAT-SYNTH-010",
+                    "document_type": "clinical_record",
+                    "original_filename": "2026-02-20_cardiology_consult.txt",
+                    "upload_date": "2026-02-20T09:00:00Z",
+                    "processing_status": "completed"
+                  },
+                  "processing_status": "completed",
+                  "status_transitions": [
+                    "pending",
+                    "processing",
+                    "completed"
+                  ],
+                  "extracted": {
+                    "medications": [],
+                    "labs": [],
+                    "diagnoses": [],
+                    "allergies": [],
+                    "extraction_notes": [
+                      "Extracted offline via MockDocumentExtractor for document_type=clinical_record."
+                    ]
+                  },
+                  "normalization": {
+                    "medications_processed": 2,
+                    "medications_matched": 2,
+                    "medications_unknown": 0,
+                    "medications_updated": 1,
+                    "labs_processed": 2,
+                    "labs_matched": 2,
+                    "labs_unknown": 0,
+                    "labs_updated": 1
+                  },
+                  "findings_count": 1,
+                  "findings": []
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Patient was not found.",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error_code": "HTTP_404",
+                  "message": "Patient 'PAT-SYNTH-999' was not found.",
+                  "details": [],
+                  "timestamp": "2026-12-03T12:00:00Z"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error in path or query parameters.",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error_code": "VALIDATION_ERROR",
+                  "message": "Request validation failed.",
+                  "details": [
+                    {
+                      "location": "query.limit",
+                      "message": "Input should be greater than or equal to 1",
+                      "type": "greater_than_equal"
+                    }
+                  ],
+                  "timestamp": "2026-12-03T12:00:00Z"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/patients/{patient_id}/analyze": {
+      "post": {
+        "tags": [
+          "Analysis"
+        ],
+        "summary": "Analyze a patient's records for diagnostic conflicts",
+        "description": "Normalize clinical records and run deterministic conflict detection for a patient.",
+        "operationId": "run_patient_analysis_api_v1_patients__patient_id__analyze_post",
+        "parameters": [
+          {
+            "name": "patient_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Patient Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Patient records normalized and conflict rules evaluated idempotently.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PatientAnalysisResponse"
+                },
+                "example": {
+                  "patient_id": "PAT-SYNTH-001",
+                  "findings_count": 1,
+                  "findings_created": 0,
+                  "findings_removed": 0,
+                  "normalization": {
+                    "medications_processed": 1,
+                    "medications_matched": 1,
+                    "medications_unknown": 0,
+                    "medications_updated": 0,
+                    "labs_processed": 1,
+                    "labs_matched": 1,
+                    "labs_unknown": 0,
+                    "labs_updated": 0
+                  },
+                  "findings": [
+                    {
+                      "id": 1,
+                      "patient_id": "PAT-SYNTH-001",
+                      "finding_type": "allergy_conflict",
+                      "severity": "critical",
+                      "confidence": 0.96,
+                      "explanation": "Possible allergy conflict: prescribed Amoxicillin (normalized: amoxicillin) conflicts or cross-reacts with a documented severe 'Penicillin' allergy recorded on 2024-03-14. Needs clinician review.",
+                      "status": "needs_clinician_review",
+                      "created_at": "2026-12-03T05:11:32Z",
+                      "evidence": [
+                        {
+                          "id": 1,
+                          "finding_id": 1,
+                          "document_id": "DOC-SYNTH-001",
+                          "record_type": "allergy",
+                          "record_id": 1,
+                          "excerpt": "Allergy: Penicillin \u2014 Reaction: Anaphylaxis and generalized urticaria (severe, 2024-03-14)."
+                        }
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Patient was not found.",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error_code": "HTTP_404",
+                  "message": "Patient 'PAT-SYNTH-999' was not found.",
+                  "details": [],
+                  "timestamp": "2026-12-03T12:00:00Z"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error in path or query parameters.",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error_code": "VALIDATION_ERROR",
+                  "message": "Request validation failed.",
+                  "details": [
+                    {
+                      "location": "query.limit",
+                      "message": "Input should be greater than or equal to 1",
+                      "type": "greater_than_equal"
+                    }
+                  ],
+                  "timestamp": "2026-12-03T12:00:00Z"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/analyze-all": {
+      "post": {
+        "tags": [
+          "Analysis"
+        ],
+        "summary": "Analyze all patients for diagnostic conflicts",
+        "description": "Run normalization and deterministic conflict detection across all patients.",
+        "operationId": "run_analyze_all_api_v1_analyze_all_post",
+        "responses": {
+          "200": {
+            "description": "All patients normalized and analyzed idempotently.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnalyzeAllResponse"
+                },
+                "example": {
+                  "patients_analyzed": 20,
+                  "total_findings": 11,
+                  "total_created": 0,
+                  "total_removed": 0,
+                  "results": [
+                    {
+                      "patient_id": "PAT-SYNTH-001",
+                      "findings_count": 1,
+                      "findings_created": 0,
+                      "findings_removed": 0
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/patients/{patient_id}/summary": {
+      "get": {
+        "tags": [
+          "Summary"
+        ],
+        "summary": "Get unified date-sorted patient timeline with findings and optional AI explanations",
+        "description": "Return a unified timeline of all patient records sorted by date with findings attached.",
+        "operationId": "get_patient_summary_api_v1_patients__patient_id__summary_get",
+        "parameters": [
+          {
+            "name": "patient_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Patient Id"
+            }
+          },
+          {
+            "name": "sort_order",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "asc",
+                "desc"
+              ],
+              "type": "string",
+              "description": "Chronological order for timeline events ('asc' oldest-first or 'desc' newest-first).",
+              "default": "asc",
+              "title": "Sort Order"
+            },
+            "description": "Chronological order for timeline events ('asc' oldest-first or 'desc' newest-first)."
+          },
+          {
+            "name": "include_explanations",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "description": "Attach optional plain-language explanations grounded solely in each finding's evidence and explicitly labelled as AI-generated decision support, not a diagnosis.",
+              "default": false,
+              "title": "Include Explanations"
+            },
+            "description": "Attach optional plain-language explanations grounded solely in each finding's evidence and explicitly labelled as AI-generated decision support, not a diagnosis."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Unified chronological patient timeline with attached findings and optional AI explanations.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PatientUnifiedSummaryResponse"
+                },
+                "example": {
+                  "patient": {
+                    "id": 1,
+                    "patient_id": "PAT-SYNTH-001",
+                    "full_name": "Alex Mercer",
+                    "date_of_birth": "1985-04-12",
+                    "gender": "Male",
+                    "created_at": "2026-12-03T05:11:32Z",
+                    "document_count": 3
+                  },
+                  "sort_order": "asc",
+                  "explanations_included": true,
+                  "clinical_safety_notice": "This summary surfaces record timelines and possible conflicts for clinician review. It does not establish a medical diagnosis or recommend treatment.",
+                  "counts": {
+                    "documents": 3,
+                    "medications": 1,
+                    "labs": 1,
+                    "diagnoses": 1,
+                    "allergies": 1,
+                    "findings": 1,
+                    "timeline_items": 7
+                  },
+                  "findings": [
+                    {
+                      "id": 1,
+                      "patient_id": "PAT-SYNTH-001",
+                      "finding_type": "allergy_conflict",
+                      "severity": "critical",
+                      "confidence": 0.96,
+                      "explanation": "Possible allergy conflict: prescribed Amoxicillin (normalized: amoxicillin) conflicts or cross-reacts with a documented severe 'Penicillin' allergy recorded on 2024-03-14. Needs clinician review.",
+                      "status": "needs_clinician_review",
+                      "created_at": "2026-12-03T05:11:32Z",
+                      "evidence": [
+                        {
+                          "id": 1,
+                          "finding_id": 1,
+                          "document_id": "DOC-SYNTH-001",
+                          "record_type": "allergy",
+                          "record_id": 1,
+                          "excerpt": "Allergy: Penicillin \u2014 Reaction: Anaphylaxis and generalized urticaria (severe, 2024-03-14)."
+                        }
+                      ],
+                      "plain_language_explanation": {
+                        "text": "Summary (allergy conflict, severity: critical, confidence: 96%): Possible allergy conflict requiring clinician review.",
+                        "label": "AI-generated decision support \u2014 not a diagnosis. Needs clinician review.",
+                        "ai_generated": true,
+                        "is_diagnosis": false,
+                        "provider": "mock",
+                        "grounded_evidence_ids": [
+                          1
+                        ]
+                      }
+                    }
+                  ],
+                  "timeline": [
+                    {
+                      "event_id": "allergy:1",
+                      "event_date": "2024-03-14",
+                      "record_type": "allergy",
+                      "record_id": 1,
+                      "document_id": "DOC-SYNTH-001",
+                      "document_type": "clinical_record",
+                      "title": "Allergy: Penicillin (severe)",
+                      "summary": "Allergy: Penicillin \u2014 Anaphylaxis and generalized urticaria (severe).",
+                      "details": {
+                        "substance": "Penicillin",
+                        "reaction": "Anaphylaxis and generalized urticaria",
+                        "severity": "severe"
+                      },
+                      "findings": []
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "External LLM explanation request failed.",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error_code": "HTTP_502",
+                  "message": "LLM explanation request failed.",
+                  "details": [],
+                  "timestamp": "2026-12-03T12:00:00Z"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Patient was not found.",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error_code": "HTTP_404",
+                  "message": "Patient 'PAT-SYNTH-999' was not found.",
+                  "details": [],
+                  "timestamp": "2026-12-03T12:00:00Z"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error in path or query parameters.",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error_code": "VALIDATION_ERROR",
+                  "message": "Request validation failed.",
+                  "details": [
+                    {
+                      "location": "query.limit",
+                      "message": "Input should be greater than or equal to 1",
+                      "type": "greater_than_equal"
+                    }
+                  ],
+                  "timestamp": "2026-12-03T12:00:00Z"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/evaluation/report": {
+      "get": {
+        "tags": [
+          "Evaluation"
+        ],
+        "summary": "Run ground-truth evaluation and return precision/recall report",
+        "description": "Evaluate conflict engine findings against ground_truth.json.",
+        "operationId": "get_evaluation_report_api_v1_evaluation_report_get",
+        "parameters": [
+          {
+            "name": "run_analysis",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "description": "Whether to run conflict analysis across all patients before scoring.",
+              "default": true,
+              "title": "Run Analysis"
+            },
+            "description": "Whether to run conflict analysis across all patients before scoring."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Ground-truth precision/recall evaluation report.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EvaluationReportResponse"
+                },
+                "example": {
+                  "evaluated_at": "2026-12-03T12:00:00Z",
+                  "ground_truth_path": "ground_truth.json",
+                  "patients_evaluated": 20,
+                  "total_planted": 7,
+                  "total_detected": 7,
+                  "total_missed": 0,
+                  "total_false_alarms": 4,
+                  "overall_precision": 0.6364,
+                  "overall_recall": 1.0,
+                  "overall_f1_score": 0.7778,
+                  "detected": [],
+                  "missed": [],
+                  "false_alarms": [],
+                  "normal_variation_results": [],
+                  "per_type": []
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Ground truth manifest was not found.",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error_code": "HTTP_404",
+                  "message": "Ground truth manifest not found at 'ground_truth.json'.",
+                  "details": [],
+                  "timestamp": "2026-12-03T12:00:00Z"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "AllergyResponse": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "patient_id": {
+            "type": "string",
+            "title": "Patient Id"
+          },
+          "document_id": {
+            "type": "string",
+            "title": "Document Id"
+          },
+          "substance": {
+            "type": "string",
+            "title": "Substance"
+          },
+          "reaction": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reaction"
+          },
+          "severity": {
+            "type": "string",
+            "title": "Severity"
+          },
+          "recorded_date": {
+            "type": "string",
+            "format": "date",
+            "title": "Recorded Date"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "patient_id",
+          "document_id",
+          "substance",
+          "severity",
+          "recorded_date"
+        ],
+        "title": "AllergyResponse",
+        "description": "Serialized allergy record linked to a source document."
+      },
+      "AnalyzeAllResponse": {
+        "properties": {
+          "patients_analyzed": {
+            "type": "integer",
+            "title": "Patients Analyzed"
+          },
+          "total_findings": {
+            "type": "integer",
+            "title": "Total Findings"
+          },
+          "total_created": {
+            "type": "integer",
+            "title": "Total Created"
+          },
+          "total_removed": {
+            "type": "integer",
+            "title": "Total Removed"
+          },
+          "results": {
+            "items": {
+              "$ref": "#/components/schemas/PatientAnalysisSummaryItem"
+            },
+            "type": "array",
+            "title": "Results"
+          }
+        },
+        "type": "object",
+        "required": [
+          "patients_analyzed",
+          "total_findings",
+          "total_created",
+          "total_removed",
+          "results"
+        ],
+        "title": "AnalyzeAllResponse",
+        "description": "Response payload returned after running conflict analysis across all patients."
+      },
+      "DetectedConflictResponse": {
+        "properties": {
+          "patient_id": {
+            "type": "string",
+            "title": "Patient Id"
+          },
+          "finding_type": {
+            "type": "string",
+            "title": "Finding Type"
+          },
+          "conflict_category": {
+            "type": "string",
+            "title": "Conflict Category"
+          },
+          "description": {
+            "type": "string",
+            "title": "Description"
+          },
+          "matched_finding_id": {
+            "type": "integer",
+            "title": "Matched Finding Id"
+          },
+          "matched_document_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Matched Document Ids"
+          }
+        },
+        "type": "object",
+        "required": [
+          "patient_id",
+          "finding_type",
+          "conflict_category",
+          "description",
+          "matched_finding_id",
+          "matched_document_ids"
+        ],
+        "title": "DetectedConflictResponse",
+        "description": "A planted conflict successfully detected by the conflict engine."
+      },
+      "DiagnosisResponse": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "patient_id": {
+            "type": "string",
+            "title": "Patient Id"
+          },
+          "document_id": {
+            "type": "string",
+            "title": "Document Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "status": {
+            "$ref": "#/components/schemas/DiagnosisStatus"
+          },
+          "recorded_date": {
+            "type": "string",
+            "format": "date",
+            "title": "Recorded Date"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "patient_id",
+          "document_id",
+          "name",
+          "status",
+          "recorded_date"
+        ],
+        "title": "DiagnosisResponse",
+        "description": "Serialized diagnosis record linked to a source document."
+      },
+      "DiagnosisStatus": {
+        "type": "string",
+        "enum": [
+          "active",
+          "revised",
+          "resolved"
+        ],
+        "title": "DiagnosisStatus",
+        "description": "Lifecycle status of a recorded clinical diagnosis."
+      },
+      "DocumentIngestRequest": {
+        "properties": {
+          "document_type": {
+            "$ref": "#/components/schemas/DocumentType"
+          },
+          "document_text": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Document Text",
+            "description": "Raw text content of the medical document."
+          },
+          "original_filename": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 512
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Original Filename",
+            "description": "Optional original filename for provenance tracking."
+          },
+          "document_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Document Date",
+            "description": "Optional document date (YYYY-MM-DD) used as fallback for extracted entries."
+          }
+        },
+        "type": "object",
+        "required": [
+          "document_type",
+          "document_text"
+        ],
+        "title": "DocumentIngestRequest",
+        "description": "Request payload for ingesting raw medical document text."
+      },
+      "DocumentIngestResponse": {
+        "properties": {
+          "document": {
+            "$ref": "#/components/schemas/MedicalDocumentResponse"
+          },
+          "processing_status": {
+            "$ref": "#/components/schemas/ProcessingStatus"
+          },
+          "status_transitions": {
+            "items": {
+              "$ref": "#/components/schemas/ProcessingStatus"
+            },
+            "type": "array",
+            "title": "Status Transitions"
+          },
+          "extracted": {
+            "$ref": "#/components/schemas/ExtractedRecordsResponse"
+          },
+          "normalization": {
+            "$ref": "#/components/schemas/NormalizationSummaryResponse"
+          },
+          "findings_count": {
+            "type": "integer",
+            "title": "Findings Count"
+          },
+          "findings": {
+            "items": {
+              "$ref": "#/components/schemas/FindingResponse"
+            },
+            "type": "array",
+            "title": "Findings"
+          }
+        },
+        "type": "object",
+        "required": [
+          "document",
+          "processing_status",
+          "status_transitions",
+          "extracted",
+          "normalization",
+          "findings_count",
+          "findings"
+        ],
+        "title": "DocumentIngestResponse",
+        "description": "Response returned after document extraction, normalization, and conflict analysis."
+      },
+      "DocumentType": {
+        "type": "string",
+        "enum": [
+          "prescription",
+          "lab_report",
+          "discharge_summary",
+          "clinical_record",
+          "imaging_report"
+        ],
+        "title": "DocumentType",
+        "description": "Supported medical document classifications."
+      },
+      "ErrorDetail": {
+        "properties": {
+          "location": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Location"
+          },
+          "message": {
+            "type": "string",
+            "title": "Message"
+          },
+          "type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Type"
+          }
+        },
+        "type": "object",
+        "required": [
+          "message"
+        ],
+        "title": "ErrorDetail",
+        "description": "Represents a single validation or field-level error."
+      },
+      "ErrorResponse": {
+        "properties": {
+          "error_code": {
+            "type": "string",
+            "title": "Error Code"
+          },
+          "message": {
+            "type": "string",
+            "title": "Message"
+          },
+          "details": {
+            "items": {
+              "$ref": "#/components/schemas/ErrorDetail"
+            },
+            "type": "array",
+            "title": "Details"
+          },
+          "timestamp": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Timestamp"
+          }
+        },
+        "type": "object",
+        "required": [
+          "error_code",
+          "message"
+        ],
+        "title": "ErrorResponse",
+        "description": "Standardized API error payload."
+      },
+      "EvaluationReportResponse": {
+        "properties": {
+          "evaluated_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Evaluated At"
+          },
+          "ground_truth_path": {
+            "type": "string",
+            "title": "Ground Truth Path"
+          },
+          "patients_evaluated": {
+            "type": "integer",
+            "title": "Patients Evaluated"
+          },
+          "total_planted": {
+            "type": "integer",
+            "title": "Total Planted"
+          },
+          "total_detected": {
+            "type": "integer",
+            "title": "Total Detected"
+          },
+          "total_missed": {
+            "type": "integer",
+            "title": "Total Missed"
+          },
+          "total_false_alarms": {
+            "type": "integer",
+            "title": "Total False Alarms"
+          },
+          "overall_precision": {
+            "type": "number",
+            "title": "Overall Precision"
+          },
+          "overall_recall": {
+            "type": "number",
+            "title": "Overall Recall"
+          },
+          "overall_f1_score": {
+            "type": "number",
+            "title": "Overall F1 Score"
+          },
+          "detected": {
+            "items": {
+              "$ref": "#/components/schemas/DetectedConflictResponse"
+            },
+            "type": "array",
+            "title": "Detected"
+          },
+          "missed": {
+            "items": {
+              "$ref": "#/components/schemas/MissedConflictResponse"
+            },
+            "type": "array",
+            "title": "Missed"
+          },
+          "false_alarms": {
+            "items": {
+              "$ref": "#/components/schemas/FalseAlarmResponse"
+            },
+            "type": "array",
+            "title": "False Alarms"
+          },
+          "normal_variation_results": {
+            "items": {
+              "$ref": "#/components/schemas/NormalVariationResponse"
+            },
+            "type": "array",
+            "title": "Normal Variation Results"
+          },
+          "per_type": {
+            "items": {
+              "$ref": "#/components/schemas/TypeMetricsResponse"
+            },
+            "type": "array",
+            "title": "Per Type"
+          }
+        },
+        "type": "object",
+        "required": [
+          "evaluated_at",
+          "ground_truth_path",
+          "patients_evaluated",
+          "total_planted",
+          "total_detected",
+          "total_missed",
+          "total_false_alarms",
+          "overall_precision",
+          "overall_recall",
+          "overall_f1_score",
+          "detected",
+          "missed",
+          "false_alarms",
+          "normal_variation_results",
+          "per_type"
+        ],
+        "title": "EvaluationReportResponse",
+        "description": "Complete evaluation report comparing engine findings to ground_truth.json."
+      },
+      "ExtractedAllergyItemResponse": {
+        "properties": {
+          "record_id": {
+            "type": "integer",
+            "title": "Record Id"
+          },
+          "source_excerpt": {
+            "type": "string",
+            "title": "Source Excerpt"
+          },
+          "confidence": {
+            "type": "number",
+            "title": "Confidence"
+          },
+          "allergy": {
+            "$ref": "#/components/schemas/AllergyResponse"
+          }
+        },
+        "type": "object",
+        "required": [
+          "record_id",
+          "source_excerpt",
+          "confidence",
+          "allergy"
+        ],
+        "title": "ExtractedAllergyItemResponse",
+        "description": "Persisted extracted allergy with source excerpt and extraction confidence."
+      },
+      "ExtractedDiagnosisItemResponse": {
+        "properties": {
+          "record_id": {
+            "type": "integer",
+            "title": "Record Id"
+          },
+          "source_excerpt": {
+            "type": "string",
+            "title": "Source Excerpt"
+          },
+          "confidence": {
+            "type": "number",
+            "title": "Confidence"
+          },
+          "diagnosis": {
+            "$ref": "#/components/schemas/DiagnosisResponse"
+          }
+        },
+        "type": "object",
+        "required": [
+          "record_id",
+          "source_excerpt",
+          "confidence",
+          "diagnosis"
+        ],
+        "title": "ExtractedDiagnosisItemResponse",
+        "description": "Persisted extracted diagnosis with source excerpt and extraction confidence."
+      },
+      "ExtractedLabItemResponse": {
+        "properties": {
+          "record_id": {
+            "type": "integer",
+            "title": "Record Id"
+          },
+          "source_excerpt": {
+            "type": "string",
+            "title": "Source Excerpt"
+          },
+          "confidence": {
+            "type": "number",
+            "title": "Confidence"
+          },
+          "lab": {
+            "$ref": "#/components/schemas/LabResultResponse"
+          }
+        },
+        "type": "object",
+        "required": [
+          "record_id",
+          "source_excerpt",
+          "confidence",
+          "lab"
+        ],
+        "title": "ExtractedLabItemResponse",
+        "description": "Persisted extracted lab result with source excerpt and extraction confidence."
+      },
+      "ExtractedMedicationItemResponse": {
+        "properties": {
+          "record_id": {
+            "type": "integer",
+            "title": "Record Id"
+          },
+          "source_excerpt": {
+            "type": "string",
+            "title": "Source Excerpt"
+          },
+          "confidence": {
+            "type": "number",
+            "title": "Confidence"
+          },
+          "medication": {
+            "$ref": "#/components/schemas/MedicationResponse"
+          }
+        },
+        "type": "object",
+        "required": [
+          "record_id",
+          "source_excerpt",
+          "confidence",
+          "medication"
+        ],
+        "title": "ExtractedMedicationItemResponse",
+        "description": "Persisted extracted medication with source excerpt and extraction confidence."
+      },
+      "ExtractedRecordsResponse": {
+        "properties": {
+          "medications": {
+            "items": {
+              "$ref": "#/components/schemas/ExtractedMedicationItemResponse"
+            },
+            "type": "array",
+            "title": "Medications"
+          },
+          "labs": {
+            "items": {
+              "$ref": "#/components/schemas/ExtractedLabItemResponse"
+            },
+            "type": "array",
+            "title": "Labs"
+          },
+          "diagnoses": {
+            "items": {
+              "$ref": "#/components/schemas/ExtractedDiagnosisItemResponse"
+            },
+            "type": "array",
+            "title": "Diagnoses"
+          },
+          "allergies": {
+            "items": {
+              "$ref": "#/components/schemas/ExtractedAllergyItemResponse"
+            },
+            "type": "array",
+            "title": "Allergies"
+          },
+          "extraction_notes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Extraction Notes"
+          }
+        },
+        "type": "object",
+        "required": [
+          "medications",
+          "labs",
+          "diagnoses",
+          "allergies",
+          "extraction_notes"
+        ],
+        "title": "ExtractedRecordsResponse",
+        "description": "Structured records extracted from a single ingested document."
+      },
+      "FalseAlarmResponse": {
+        "properties": {
+          "finding_id": {
+            "type": "integer",
+            "title": "Finding Id"
+          },
+          "patient_id": {
+            "type": "string",
+            "title": "Patient Id"
+          },
+          "finding_type": {
+            "type": "string",
+            "title": "Finding Type"
+          },
+          "severity": {
+            "type": "string",
+            "title": "Severity"
+          },
+          "explanation": {
+            "type": "string",
+            "title": "Explanation"
+          },
+          "document_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Document Ids"
+          }
+        },
+        "type": "object",
+        "required": [
+          "finding_id",
+          "patient_id",
+          "finding_type",
+          "severity",
+          "explanation",
+          "document_ids"
+        ],
+        "title": "FalseAlarmResponse",
+        "description": "An engine finding not matching a planted ground-truth conflict."
+      },
+      "FindingEvidenceResponse": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "finding_id": {
+            "type": "integer",
+            "title": "Finding Id"
+          },
+          "document_id": {
+            "type": "string",
+            "title": "Document Id"
+          },
+          "record_type": {
+            "type": "string",
+            "title": "Record Type"
+          },
+          "record_id": {
+            "type": "integer",
+            "title": "Record Id"
+          },
+          "excerpt": {
+            "type": "string",
+            "title": "Excerpt"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "finding_id",
+          "document_id",
+          "record_type",
+          "record_id",
+          "excerpt"
+        ],
+        "title": "FindingEvidenceResponse",
+        "description": "Serialized source-document evidence supporting a finding."
+      },
+      "FindingResponse": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "patient_id": {
+            "type": "string",
+            "title": "Patient Id"
+          },
+          "finding_type": {
+            "$ref": "#/components/schemas/FindingType"
+          },
+          "severity": {
+            "type": "string",
+            "title": "Severity"
+          },
+          "confidence": {
+            "type": "number",
+            "title": "Confidence"
+          },
+          "explanation": {
+            "type": "string",
+            "title": "Explanation"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "evidence": {
+            "items": {
+              "$ref": "#/components/schemas/FindingEvidenceResponse"
+            },
+            "type": "array",
+            "title": "Evidence"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "patient_id",
+          "finding_type",
+          "severity",
+          "confidence",
+          "explanation",
+          "status",
+          "created_at",
+          "evidence"
+        ],
+        "title": "FindingResponse",
+        "description": "Serialized finding requiring clinician review, with supporting evidence."
+      },
+      "FindingType": {
+        "type": "string",
+        "enum": [
+          "allergy_conflict",
+          "drug_interaction",
+          "contradictory_diagnosis",
+          "abnormal_lab",
+          "missing_info",
+          "duplicate"
+        ],
+        "title": "FindingType",
+        "description": "Categories of potential diagnostic conflicts or record anomalies."
+      },
+      "HTTPValidationError": {
+        "properties": {
+          "detail": {
+            "items": {
+              "$ref": "#/components/schemas/ValidationError"
+            },
+            "type": "array",
+            "title": "Detail"
+          }
+        },
+        "type": "object",
+        "title": "HTTPValidationError"
+      },
+      "HealthResponse": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "app_name": {
+            "type": "string",
+            "title": "App Name"
+          },
+          "version": {
+            "type": "string",
+            "title": "Version"
+          },
+          "environment": {
+            "type": "string",
+            "title": "Environment"
+          },
+          "database": {
+            "type": "string",
+            "title": "Database"
+          },
+          "timestamp": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Timestamp"
+          }
+        },
+        "type": "object",
+        "required": [
+          "status",
+          "app_name",
+          "version",
+          "environment",
+          "database",
+          "timestamp"
+        ],
+        "title": "HealthResponse",
+        "description": "Response payload for GET /api/v1/health."
+      },
+      "LabResultResponse": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "patient_id": {
+            "type": "string",
+            "title": "Patient Id"
+          },
+          "document_id": {
+            "type": "string",
+            "title": "Document Id"
+          },
+          "test_name": {
+            "type": "string",
+            "title": "Test Name"
+          },
+          "value": {
+            "type": "number",
+            "title": "Value"
+          },
+          "unit": {
+            "type": "string",
+            "title": "Unit"
+          },
+          "normalized_value": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Normalized Value"
+          },
+          "normalized_unit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Normalized Unit"
+          },
+          "reference_low": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reference Low"
+          },
+          "reference_high": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reference High"
+          },
+          "result_date": {
+            "type": "string",
+            "format": "date",
+            "title": "Result Date"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "patient_id",
+          "document_id",
+          "test_name",
+          "value",
+          "unit",
+          "result_date"
+        ],
+        "title": "LabResultResponse",
+        "description": "Serialized laboratory result linked to a source document."
+      },
+      "MedicalDocumentResponse": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "document_id": {
+            "type": "string",
+            "title": "Document Id"
+          },
+          "patient_id": {
+            "type": "string",
+            "title": "Patient Id"
+          },
+          "document_type": {
+            "$ref": "#/components/schemas/DocumentType"
+          },
+          "original_filename": {
+            "type": "string",
+            "title": "Original Filename"
+          },
+          "upload_date": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Upload Date"
+          },
+          "processing_status": {
+            "$ref": "#/components/schemas/ProcessingStatus"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "document_id",
+          "patient_id",
+          "document_type",
+          "original_filename",
+          "upload_date",
+          "processing_status"
+        ],
+        "title": "MedicalDocumentResponse",
+        "description": "Serialized medical document metadata."
+      },
+      "MedicationResponse": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "patient_id": {
+            "type": "string",
+            "title": "Patient Id"
+          },
+          "document_id": {
+            "type": "string",
+            "title": "Document Id"
+          },
+          "drug_name": {
+            "type": "string",
+            "title": "Drug Name"
+          },
+          "normalized_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Normalized Name"
+          },
+          "dose_value": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dose Value"
+          },
+          "dose_unit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dose Unit"
+          },
+          "frequency": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Frequency"
+          },
+          "start_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Start Date"
+          },
+          "prescriber": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prescriber"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "patient_id",
+          "document_id",
+          "drug_name"
+        ],
+        "title": "MedicationResponse",
+        "description": "Serialized medication record linked to a source document."
+      },
+      "MissedConflictResponse": {
+        "properties": {
+          "patient_id": {
+            "type": "string",
+            "title": "Patient Id"
+          },
+          "finding_type": {
+            "type": "string",
+            "title": "Finding Type"
+          },
+          "conflict_category": {
+            "type": "string",
+            "title": "Conflict Category"
+          },
+          "description": {
+            "type": "string",
+            "title": "Description"
+          },
+          "expected_document_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Expected Document Ids"
+          }
+        },
+        "type": "object",
+        "required": [
+          "patient_id",
+          "finding_type",
+          "conflict_category",
+          "description",
+          "expected_document_ids"
+        ],
+        "title": "MissedConflictResponse",
+        "description": "A planted conflict missed by the conflict engine."
+      },
+      "NormalVariationResponse": {
+        "properties": {
+          "patient_id": {
+            "type": "string",
+            "title": "Patient Id"
+          },
+          "case_category": {
+            "type": "string",
+            "title": "Case Category"
+          },
+          "expected_findings": {
+            "type": "integer",
+            "title": "Expected Findings"
+          },
+          "actual_findings": {
+            "type": "integer",
+            "title": "Actual Findings"
+          },
+          "passed": {
+            "type": "boolean",
+            "title": "Passed"
+          },
+          "description": {
+            "type": "string",
+            "title": "Description"
+          }
+        },
+        "type": "object",
+        "required": [
+          "patient_id",
+          "case_category",
+          "expected_findings",
+          "actual_findings",
+          "passed",
+          "description"
+        ],
+        "title": "NormalVariationResponse",
+        "description": "Result for a benign normal-variation control case."
+      },
+      "NormalizationSummaryResponse": {
+        "properties": {
+          "medications_processed": {
+            "type": "integer",
+            "title": "Medications Processed"
+          },
+          "medications_matched": {
+            "type": "integer",
+            "title": "Medications Matched"
+          },
+          "medications_unknown": {
+            "type": "integer",
+            "title": "Medications Unknown"
+          },
+          "medications_updated": {
+            "type": "integer",
+            "title": "Medications Updated"
+          },
+          "labs_processed": {
+            "type": "integer",
+            "title": "Labs Processed"
+          },
+          "labs_matched": {
+            "type": "integer",
+            "title": "Labs Matched"
+          },
+          "labs_unknown": {
+            "type": "integer",
+            "title": "Labs Unknown"
+          },
+          "labs_updated": {
+            "type": "integer",
+            "title": "Labs Updated"
+          }
+        },
+        "type": "object",
+        "required": [
+          "medications_processed",
+          "medications_matched",
+          "medications_unknown",
+          "medications_updated",
+          "labs_processed",
+          "labs_matched",
+          "labs_unknown",
+          "labs_updated"
+        ],
+        "title": "NormalizationSummaryResponse",
+        "description": "Counts of clinical records processed during normalization."
+      },
+      "PatientAllergiesResponse": {
+        "properties": {
+          "patient_id": {
+            "type": "string",
+            "title": "Patient Id"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          },
+          "skip": {
+            "type": "integer",
+            "title": "Skip",
+            "default": 0
+          },
+          "limit": {
+            "type": "integer",
+            "title": "Limit",
+            "default": 50
+          },
+          "allergies": {
+            "items": {
+              "$ref": "#/components/schemas/AllergyResponse"
+            },
+            "type": "array",
+            "title": "Allergies"
+          }
+        },
+        "type": "object",
+        "required": [
+          "patient_id",
+          "total",
+          "allergies"
+        ],
+        "title": "PatientAllergiesResponse",
+        "description": "Paginated collection of allergies for a single patient."
+      },
+      "PatientAnalysisResponse": {
+        "properties": {
+          "patient_id": {
+            "type": "string",
+            "title": "Patient Id"
+          },
+          "findings_count": {
+            "type": "integer",
+            "title": "Findings Count"
+          },
+          "findings_created": {
+            "type": "integer",
+            "title": "Findings Created"
+          },
+          "findings_removed": {
+            "type": "integer",
+            "title": "Findings Removed"
+          },
+          "normalization": {
+            "$ref": "#/components/schemas/NormalizationSummaryResponse"
+          },
+          "findings": {
+            "items": {
+              "$ref": "#/components/schemas/FindingResponse"
+            },
+            "type": "array",
+            "title": "Findings"
+          }
+        },
+        "type": "object",
+        "required": [
+          "patient_id",
+          "findings_count",
+          "findings_created",
+          "findings_removed",
+          "normalization",
+          "findings"
+        ],
+        "title": "PatientAnalysisResponse",
+        "description": "Response payload returned after running conflict analysis on a patient."
+      },
+      "PatientAnalysisSummaryItem": {
+        "properties": {
+          "patient_id": {
+            "type": "string",
+            "title": "Patient Id"
+          },
+          "findings_count": {
+            "type": "integer",
+            "title": "Findings Count"
+          },
+          "findings_created": {
+            "type": "integer",
+            "title": "Findings Created"
+          },
+          "findings_removed": {
+            "type": "integer",
+            "title": "Findings Removed"
+          }
+        },
+        "type": "object",
+        "required": [
+          "patient_id",
+          "findings_count",
+          "findings_created",
+          "findings_removed"
+        ],
+        "title": "PatientAnalysisSummaryItem",
+        "description": "Per-patient summary entry within a batch analysis response."
+      },
+      "PatientDetailResponse": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "patient_id": {
+            "type": "string",
+            "title": "Patient Id"
+          },
+          "full_name": {
+            "type": "string",
+            "title": "Full Name"
+          },
+          "date_of_birth": {
+            "type": "string",
+            "format": "date",
+            "title": "Date Of Birth"
+          },
+          "gender": {
+            "type": "string",
+            "title": "Gender"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "documents": {
+            "items": {
+              "$ref": "#/components/schemas/MedicalDocumentResponse"
+            },
+            "type": "array",
+            "title": "Documents"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "patient_id",
+          "full_name",
+          "date_of_birth",
+          "gender",
+          "created_at",
+          "documents"
+        ],
+        "title": "PatientDetailResponse",
+        "description": "Detailed patient representation including linked medical documents."
+      },
+      "PatientDiagnosesResponse": {
+        "properties": {
+          "patient_id": {
+            "type": "string",
+            "title": "Patient Id"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          },
+          "skip": {
+            "type": "integer",
+            "title": "Skip",
+            "default": 0
+          },
+          "limit": {
+            "type": "integer",
+            "title": "Limit",
+            "default": 50
+          },
+          "diagnoses": {
+            "items": {
+              "$ref": "#/components/schemas/DiagnosisResponse"
+            },
+            "type": "array",
+            "title": "Diagnoses"
+          }
+        },
+        "type": "object",
+        "required": [
+          "patient_id",
+          "total",
+          "diagnoses"
+        ],
+        "title": "PatientDiagnosesResponse",
+        "description": "Paginated collection of diagnoses for a single patient."
+      },
+      "PatientFindingsResponse": {
+        "properties": {
+          "patient_id": {
+            "type": "string",
+            "title": "Patient Id"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          },
+          "skip": {
+            "type": "integer",
+            "title": "Skip",
+            "default": 0
+          },
+          "limit": {
+            "type": "integer",
+            "title": "Limit",
+            "default": 50
+          },
+          "findings": {
+            "items": {
+              "$ref": "#/components/schemas/FindingResponse"
+            },
+            "type": "array",
+            "title": "Findings"
+          }
+        },
+        "type": "object",
+        "required": [
+          "patient_id",
+          "total",
+          "findings"
+        ],
+        "title": "PatientFindingsResponse",
+        "description": "Paginated collection of flagged findings for a single patient."
+      },
+      "PatientLabsResponse": {
+        "properties": {
+          "patient_id": {
+            "type": "string",
+            "title": "Patient Id"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          },
+          "skip": {
+            "type": "integer",
+            "title": "Skip",
+            "default": 0
+          },
+          "limit": {
+            "type": "integer",
+            "title": "Limit",
+            "default": 50
+          },
+          "labs": {
+            "items": {
+              "$ref": "#/components/schemas/LabResultResponse"
+            },
+            "type": "array",
+            "title": "Labs"
+          }
+        },
+        "type": "object",
+        "required": [
+          "patient_id",
+          "total",
+          "labs"
+        ],
+        "title": "PatientLabsResponse",
+        "description": "Paginated collection of lab results for a single patient."
+      },
+      "PatientListResponse": {
+        "properties": {
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          },
+          "skip": {
+            "type": "integer",
+            "title": "Skip"
+          },
+          "limit": {
+            "type": "integer",
+            "title": "Limit"
+          },
+          "patients": {
+            "items": {
+              "$ref": "#/components/schemas/PatientSummaryResponse"
+            },
+            "type": "array",
+            "title": "Patients"
+          }
+        },
+        "type": "object",
+        "required": [
+          "total",
+          "skip",
+          "limit",
+          "patients"
+        ],
+        "title": "PatientListResponse",
+        "description": "Paginated response wrapper for listing patients."
+      },
+      "PatientMedicationsResponse": {
+        "properties": {
+          "patient_id": {
+            "type": "string",
+            "title": "Patient Id"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          },
+          "skip": {
+            "type": "integer",
+            "title": "Skip",
+            "default": 0
+          },
+          "limit": {
+            "type": "integer",
+            "title": "Limit",
+            "default": 50
+          },
+          "medications": {
+            "items": {
+              "$ref": "#/components/schemas/MedicationResponse"
+            },
+            "type": "array",
+            "title": "Medications"
+          }
+        },
+        "type": "object",
+        "required": [
+          "patient_id",
+          "total",
+          "medications"
+        ],
+        "title": "PatientMedicationsResponse",
+        "description": "Paginated collection of medications for a single patient."
+      },
+      "PatientSummaryResponse": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "patient_id": {
+            "type": "string",
+            "title": "Patient Id"
+          },
+          "full_name": {
+            "type": "string",
+            "title": "Full Name"
+          },
+          "date_of_birth": {
+            "type": "string",
+            "format": "date",
+            "title": "Date Of Birth"
+          },
+          "gender": {
+            "type": "string",
+            "title": "Gender"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "document_count": {
+            "type": "integer",
+            "title": "Document Count",
+            "default": 0
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "patient_id",
+          "full_name",
+          "date_of_birth",
+          "gender",
+          "created_at"
+        ],
+        "title": "PatientSummaryResponse",
+        "description": "Summary representation of a patient record."
+      },
+      "PatientUnifiedSummaryResponse": {
+        "properties": {
+          "patient": {
+            "$ref": "#/components/schemas/PatientSummaryResponse"
+          },
+          "sort_order": {
+            "type": "string",
+            "enum": [
+              "asc",
+              "desc"
+            ],
+            "title": "Sort Order"
+          },
+          "explanations_included": {
+            "type": "boolean",
+            "title": "Explanations Included"
+          },
+          "clinical_safety_notice": {
+            "type": "string",
+            "title": "Clinical Safety Notice"
+          },
+          "counts": {
+            "$ref": "#/components/schemas/SummaryCountsResponse"
+          },
+          "findings": {
+            "items": {
+              "$ref": "#/components/schemas/SummaryFindingResponse"
+            },
+            "type": "array",
+            "title": "Findings"
+          },
+          "timeline": {
+            "items": {
+              "$ref": "#/components/schemas/TimelineRecordResponse"
+            },
+            "type": "array",
+            "title": "Timeline"
+          }
+        },
+        "type": "object",
+        "required": [
+          "patient",
+          "sort_order",
+          "explanations_included",
+          "clinical_safety_notice",
+          "counts",
+          "findings",
+          "timeline"
+        ],
+        "title": "PatientUnifiedSummaryResponse",
+        "description": "Unified chronological patient timeline with attached conflict findings."
+      },
+      "PlainLanguageExplanationResponse": {
+        "properties": {
+          "text": {
+            "type": "string",
+            "title": "Text"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "ai_generated": {
+            "type": "boolean",
+            "title": "Ai Generated",
+            "default": true
+          },
+          "is_diagnosis": {
+            "type": "boolean",
+            "title": "Is Diagnosis",
+            "default": false
+          },
+          "provider": {
+            "type": "string",
+            "title": "Provider"
+          },
+          "grounded_evidence_ids": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Grounded Evidence Ids"
+          }
+        },
+        "type": "object",
+        "required": [
+          "text",
+          "label",
+          "provider",
+          "grounded_evidence_ids"
+        ],
+        "title": "PlainLanguageExplanationResponse",
+        "description": "Optional AI-generated plain-language explanation grounded solely in finding evidence."
+      },
+      "ProcessingStatus": {
+        "type": "string",
+        "enum": [
+          "pending",
+          "processing",
+          "completed",
+          "failed"
+        ],
+        "title": "ProcessingStatus",
+        "description": "Lifecycle status of an uploaded medical document."
+      },
+      "SummaryCountsResponse": {
+        "properties": {
+          "documents": {
+            "type": "integer",
+            "title": "Documents"
+          },
+          "medications": {
+            "type": "integer",
+            "title": "Medications"
+          },
+          "labs": {
+            "type": "integer",
+            "title": "Labs"
+          },
+          "diagnoses": {
+            "type": "integer",
+            "title": "Diagnoses"
+          },
+          "allergies": {
+            "type": "integer",
+            "title": "Allergies"
+          },
+          "findings": {
+            "type": "integer",
+            "title": "Findings"
+          },
+          "timeline_items": {
+            "type": "integer",
+            "title": "Timeline Items"
+          }
+        },
+        "type": "object",
+        "required": [
+          "documents",
+          "medications",
+          "labs",
+          "diagnoses",
+          "allergies",
+          "findings",
+          "timeline_items"
+        ],
+        "title": "SummaryCountsResponse",
+        "description": "Record and finding counts included in the patient summary."
+      },
+      "SummaryFindingResponse": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "patient_id": {
+            "type": "string",
+            "title": "Patient Id"
+          },
+          "finding_type": {
+            "$ref": "#/components/schemas/FindingType"
+          },
+          "severity": {
+            "type": "string",
+            "title": "Severity"
+          },
+          "confidence": {
+            "type": "number",
+            "title": "Confidence"
+          },
+          "explanation": {
+            "type": "string",
+            "title": "Explanation"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "evidence": {
+            "items": {
+              "$ref": "#/components/schemas/FindingEvidenceResponse"
+            },
+            "type": "array",
+            "title": "Evidence"
+          },
+          "plain_language_explanation": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PlainLanguageExplanationResponse"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "patient_id",
+          "finding_type",
+          "severity",
+          "confidence",
+          "explanation",
+          "status",
+          "created_at",
+          "evidence"
+        ],
+        "title": "SummaryFindingResponse",
+        "description": "Finding item included in a patient summary with optional grounded explanation."
+      },
+      "TimelineRecordResponse": {
+        "properties": {
+          "event_id": {
+            "type": "string",
+            "title": "Event Id"
+          },
+          "event_date": {
+            "type": "string",
+            "format": "date",
+            "title": "Event Date"
+          },
+          "record_type": {
+            "type": "string",
+            "enum": [
+              "document",
+              "medication",
+              "lab_result",
+              "diagnosis",
+              "allergy"
+            ],
+            "title": "Record Type"
+          },
+          "record_id": {
+            "type": "integer",
+            "title": "Record Id"
+          },
+          "document_id": {
+            "type": "string",
+            "title": "Document Id"
+          },
+          "document_type": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DocumentType"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "summary": {
+            "type": "string",
+            "title": "Summary"
+          },
+          "details": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Details"
+          },
+          "findings": {
+            "items": {
+              "$ref": "#/components/schemas/SummaryFindingResponse"
+            },
+            "type": "array",
+            "title": "Findings"
+          }
+        },
+        "type": "object",
+        "required": [
+          "event_id",
+          "event_date",
+          "record_type",
+          "record_id",
+          "document_id",
+          "title",
+          "summary",
+          "details",
+          "findings"
+        ],
+        "title": "TimelineRecordResponse",
+        "description": "A single chronological record entry on a patient's unified summary timeline."
+      },
+      "TypeMetricsResponse": {
+        "properties": {
+          "finding_type": {
+            "type": "string",
+            "title": "Finding Type"
+          },
+          "true_positives": {
+            "type": "integer",
+            "title": "True Positives"
+          },
+          "false_positives": {
+            "type": "integer",
+            "title": "False Positives"
+          },
+          "false_negatives": {
+            "type": "integer",
+            "title": "False Negatives"
+          },
+          "precision": {
+            "type": "number",
+            "title": "Precision"
+          },
+          "recall": {
+            "type": "number",
+            "title": "Recall"
+          },
+          "f1_score": {
+            "type": "number",
+            "title": "F1 Score"
+          }
+        },
+        "type": "object",
+        "required": [
+          "finding_type",
+          "true_positives",
+          "false_positives",
+          "false_negatives",
+          "precision",
+          "recall",
+          "f1_score"
+        ],
+        "title": "TypeMetricsResponse",
+        "description": "Precision, recall, and F1 metrics for one finding type."
+      },
+      "ValidationError": {
+        "properties": {
+          "loc": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Location"
+          },
+          "msg": {
+            "type": "string",
+            "title": "Message"
+          },
+          "type": {
+            "type": "string",
+            "title": "Error Type"
+          },
+          "input": {
+            "title": "Input"
+          },
+          "ctx": {
+            "type": "object",
+            "title": "Context"
+          }
+        },
+        "type": "object",
+        "required": [
+          "loc",
+          "msg",
+          "type"
+        ],
+        "title": "ValidationError"
+      }
+    }
+  }
+}

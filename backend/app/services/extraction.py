@@ -1,0 +1,799 @@
+"""Structured clinical data extraction and document ingestion pipeline."""
+
+from __future__ import annotations
+
+from abc import ABC, abstractmethod
+from dataclasses import dataclass
+from datetime import date, datetime, timezone
+import json
+import re
+from typing import Any
+from uuid import uuid4
+
+import httpx
+from pydantic import BaseModel, Field, ValidationError, field_validator
+from sqlalchemy.orm import Session
+
+from app.core.config import Settings, get_settings
+from app.database.models import (
+    Allergy,
+    Diagnosis,
+    DiagnosisStatus,
+    DocumentType,
+    LabResult,
+    MedicalDocument,
+    Medication,
+    ProcessingStatus,
+    RecordProvenance,
+)
+from app.services.conflict_engine import PatientAnalysisResult, analyze_patient
+from app.services.normalization import normalize_drug_name, normalize_lab_result
+
+
+class DocumentExtractionError(Exception):
+    """Raised when document text extraction or schema validation fails."""
+
+    def __init__(self, message: str, *, document_id: str | None = None) -> None:
+        super().__init__(message)
+        self.document_id = document_id
+
+
+class ExtractedMedication(BaseModel):
+    """Strict schema for a medication extracted from document text."""
+
+    drug_name: str = Field(min_length=1)
+    dose_value: float | None = None
+    dose_unit: str | None = None
+    frequency: str | None = None
+    start_date: date | None = None
+    prescriber: str | None = None
+    confidence: float = Field(ge=0.0, le=1.0)
+    source_excerpt: str = Field(min_length=1)
+
+    @field_validator("drug_name", "source_excerpt")
+    @classmethod
+    def _strip_nonempty(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("Field must not be empty.")
+        return cleaned
+
+
+class ExtractedLabResult(BaseModel):
+    """Strict schema for a laboratory result extracted from document text."""
+
+    test_name: str = Field(min_length=1)
+    value: float
+    unit: str = Field(min_length=1)
+    reference_low: float | None = None
+    reference_high: float | None = None
+    result_date: date | None = None
+    confidence: float = Field(ge=0.0, le=1.0)
+    source_excerpt: str = Field(min_length=1)
+
+    @field_validator("test_name", "unit", "source_excerpt")
+    @classmethod
+    def _strip_nonempty(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("Field must not be empty.")
+        return cleaned
+
+
+class ExtractedDiagnosis(BaseModel):
+    """Strict schema for a diagnosis extracted from document text."""
+
+    name: str = Field(min_length=1)
+    status: DiagnosisStatus = DiagnosisStatus.ACTIVE
+    recorded_date: date | None = None
+    confidence: float = Field(ge=0.0, le=1.0)
+    source_excerpt: str = Field(min_length=1)
+
+    @field_validator("name", "source_excerpt")
+    @classmethod
+    def _strip_nonempty(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("Field must not be empty.")
+        return cleaned
+
+
+class ExtractedAllergy(BaseModel):
+    """Strict schema for an allergy extracted from document text."""
+
+    substance: str = Field(min_length=1)
+    reaction: str | None = None
+    severity: str = Field(default="moderate", min_length=1)
+    recorded_date: date | None = None
+    confidence: float = Field(ge=0.0, le=1.0)
+    source_excerpt: str = Field(min_length=1)
+
+    @field_validator("substance", "severity", "source_excerpt")
+    @classmethod
+    def _strip_nonempty(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("Field must not be empty.")
+        return cleaned
+
+
+class DocumentExtractionPayload(BaseModel):
+    """Strict JSON contract returned by any DocumentExtractor implementation."""
+
+    medications: list[ExtractedMedication] = Field(default_factory=list)
+    labs: list[ExtractedLabResult] = Field(default_factory=list)
+    diagnoses: list[ExtractedDiagnosis] = Field(default_factory=list)
+    allergies: list[ExtractedAllergy] = Field(default_factory=list)
+    extraction_notes: list[str] = Field(default_factory=list)
+
+
+class DocumentExtractor(ABC):
+    """Interface for extracting structured clinical records from document text."""
+
+    @abstractmethod
+    def extract(
+        self,
+        document_text: str,
+        *,
+        document_type: DocumentType,
+        document_date: date | None = None,
+    ) -> DocumentExtractionPayload:
+        """Extract medications, labs, diagnoses, and allergies with source excerpts."""
+
+
+_ISO_DATE_RE = re.compile(r"\b(\d{4}-\d{2}-\d{2})\b")
+_UNCERTAIN_CUE_RE = re.compile(
+    r"\b(possible|uncertain|unclear|unverified|suspected|illegible|approx)\b|\?",
+    re.IGNORECASE,
+)
+_DOSE_RE = re.compile(
+    r"(?P<val>\d+(?:\.\d+)?)\s*(?P<unit>mg|mcg|ug|g|mL|ml|IU|units?)\b",
+    re.IGNORECASE,
+)
+_PRESCRIBER_RE = re.compile(r"\b(?:by|prescribed by|provider|md)\s*:?\s*(Dr\.?\s+[A-Z][A-Za-z.\- ]+)", re.IGNORECASE)
+_DR_FALLBACK_RE = re.compile(r"\b(Dr\.?\s+[A-Z][A-Za-z.\-]+(?:\s+[A-Z][A-Za-z.\-]+)?)\b")
+_REF_RANGE_RE = re.compile(
+    r"(?:ref(?:erence)?\s*[:=]?\s*|\[)\s*(\d+(?:\.\d+)?)\s*[-–]\s*(\d+(?:\.\d+)?)\s*(?:\]|\)|[A-Za-z/%^0-9]*)",
+    re.IGNORECASE,
+)
+_LAB_VALUE_RE = re.compile(
+    r"^(?:lab|result|test)\s*:\s*(?P<name>[A-Za-z0-9\s\-+/]+?)\s*(?:[:=]\s*|\s+)"
+    r"(?P<val>-?\d+(?:\.\d+)?)\s*(?P<unit>%|mmol/mol|mmol/L|umol/L|µmol/L|μmol/L|mg/dL|g/dL|g/L|mEq/L|U/L|IU/L|10\^9/L|10\^3/uL|/uL|mL/min/1\.73m2|mL/min|[A-Za-z/%^0-9]+)",
+    re.IGNORECASE,
+)
+_LAB_COLON_RE = re.compile(
+    r"^(?P<name>[A-Za-z][A-Za-z0-9\s\-+/]{1,40}?)\s*:\s*(?P<val>-?\d+(?:\.\d+)?)\s*"
+    r"(?P<unit>%|mmol/mol|mmol/L|umol/L|µmol/L|μmol/L|mg/dL|g/dL|g/L|mEq/L|U/L|IU/L|10\^9/L|10\^3/uL|/uL|mL/min/1\.73m2|mL/min|[A-Za-z/%^0-9]+)",
+    re.IGNORECASE,
+)
+_FREQUENCY_RE = re.compile(
+    r"\b(once daily(?: at bedtime| before breakfast)?|twice daily|three times daily|four times daily|"
+    r"every \d+ hours(?: as needed)?|q\d+h|daily|bid|tid|qid|qd|prn|as needed|at bedtime)\b",
+    re.IGNORECASE,
+)
+_MED_PREFIX_RE = re.compile(
+    r"^(?:rx|medication|med|prescribed|prescription|discharge rx|active rx)\s*:\s*(.+)$",
+    re.IGNORECASE,
+)
+_DIAG_PREFIX_RE = re.compile(
+    r"^(?:diagnosis|dx|assessment|problem|impression)\s*:\s*(.+)$",
+    re.IGNORECASE,
+)
+_ALLERGY_PREFIX_RE = re.compile(
+    r"^(?:allergy|allergies|adverse reaction)\s*:\s*(.+)$",
+    re.IGNORECASE,
+)
+
+
+def _extract_date(line: str, fallback: date | None) -> date | None:
+    match = _ISO_DATE_RE.search(line)
+    if match:
+        try:
+            return date.fromisoformat(match.group(1))
+        except ValueError:
+            return fallback
+    return fallback
+
+
+def _adjust_confidence(base: float, line: str) -> float:
+    if _UNCERTAIN_CUE_RE.search(line):
+        return round(min(base, 0.55), 2)
+    return round(base, 2)
+
+
+class MockDocumentExtractor(DocumentExtractor):
+    """Offline deterministic rule-based extractor implementing DocumentExtractor."""
+
+    def extract(
+        self,
+        document_text: str,
+        *,
+        document_type: DocumentType,
+        document_date: date | None = None,
+    ) -> DocumentExtractionPayload:
+        if not isinstance(document_text, str) or not document_text.strip():
+            raise DocumentExtractionError("Document text cannot be empty.")
+
+        medications: list[ExtractedMedication] = []
+        labs: list[ExtractedLabResult] = []
+        diagnoses: list[ExtractedDiagnosis] = []
+        allergies: list[ExtractedAllergy] = []
+        notes: list[str] = [
+            f"Extracted offline via MockDocumentExtractor for document_type={document_type.value}."
+        ]
+
+        for raw_line in document_text.splitlines():
+            line = raw_line.strip().lstrip("-*• ").strip()
+            if not line:
+                continue
+
+            # 1. Allergies (check explicit prefix or standalone NKDA)
+            allergy_match = _ALLERGY_PREFIX_RE.match(line)
+            if allergy_match or re.match(r"^(?:nkda|no known (?:drug )?allergies)\b", line, re.IGNORECASE):
+                body = allergy_match.group(1).strip() if allergy_match else line
+                allergy_item = self._parse_allergy_line(body, line, document_date)
+                if allergy_item is not None:
+                    allergies.append(allergy_item)
+                continue
+
+            # 2. Diagnoses
+            diag_match = _DIAG_PREFIX_RE.match(line)
+            if diag_match:
+                diag_item = self._parse_diagnosis_line(diag_match.group(1).strip(), line, document_date)
+                if diag_item is not None:
+                    diagnoses.append(diag_item)
+                continue
+
+            # 3. Medications
+            med_match = _MED_PREFIX_RE.match(line)
+            if med_match:
+                med_item = self._parse_medication_line(med_match.group(1).strip(), line, document_date)
+                if med_item is not None:
+                    medications.append(med_item)
+                continue
+
+            # 4. Labs (explicit prefix or `<Test>: <value> <unit>`)
+            lab_match = _LAB_VALUE_RE.match(line) or _LAB_COLON_RE.match(line)
+            if lab_match:
+                lab_item = self._parse_lab_match(lab_match, line, document_date)
+                if lab_item is not None:
+                    labs.append(lab_item)
+                continue
+
+        return DocumentExtractionPayload(
+            medications=medications,
+            labs=labs,
+            diagnoses=diagnoses,
+            allergies=allergies,
+            extraction_notes=notes,
+        )
+
+    def _parse_medication_line(
+        self,
+        body: str,
+        source_excerpt: str,
+        document_date: date | None,
+    ) -> ExtractedMedication | None:
+        cleaned_body = body.strip()
+        if not cleaned_body:
+            return None
+
+        start_dt = _extract_date(cleaned_body, document_date)
+        dose_match = _DOSE_RE.search(cleaned_body)
+        dose_val = float(dose_match.group("val")) if dose_match else None
+        dose_unit = dose_match.group("unit") if dose_match else None
+
+        freq_match = _FREQUENCY_RE.search(cleaned_body)
+        frequency = freq_match.group(1).strip() if freq_match else None
+
+        presc_match = _PRESCRIBER_RE.search(cleaned_body) or _DR_FALLBACK_RE.search(cleaned_body)
+        prescriber = presc_match.group(1).strip().rstrip(".,;)") if presc_match else None
+
+        # Drug name precedes dose, parenthetical metadata, frequency, or comma.
+        cutoff = len(cleaned_body)
+        for pattern_match in (dose_match, freq_match, presc_match):
+            if pattern_match and pattern_match.start() < cutoff:
+                cutoff = pattern_match.start()
+        paren_idx = cleaned_body.find("(")
+        if paren_idx != -1 and paren_idx < cutoff:
+            cutoff = paren_idx
+        comma_idx = cleaned_body.find(",")
+        if comma_idx != -1 and comma_idx < cutoff:
+            cutoff = comma_idx
+
+        drug_name = cleaned_body[:cutoff].strip(" -:;,.")
+        drug_name = _UNCERTAIN_CUE_RE.sub("", drug_name).strip(" -:;,.")
+        if not drug_name:
+            drug_name = cleaned_body.split()[0]
+
+        drug_norm = normalize_drug_name(drug_name)
+        base_conf = 0.94 if drug_norm.matched else 0.45
+        if dose_val is None or frequency is None or prescriber is None:
+            base_conf = min(base_conf, 0.78)
+        confidence = _adjust_confidence(base_conf, source_excerpt)
+
+        return ExtractedMedication(
+            drug_name=drug_name,
+            dose_value=dose_val,
+            dose_unit=dose_unit,
+            frequency=frequency,
+            start_date=start_dt,
+            prescriber=prescriber,
+            confidence=confidence,
+            source_excerpt=source_excerpt,
+        )
+
+    def _parse_lab_match(
+        self,
+        match: re.Match[str],
+        source_excerpt: str,
+        document_date: date | None,
+    ) -> ExtractedLabResult | None:
+        test_name = match.group("name").strip(" -:")
+        val = float(match.group("val"))
+        unit = match.group("unit").strip()
+        ref_match = _REF_RANGE_RE.search(source_excerpt)
+        ref_low = float(ref_match.group(1)) if ref_match else None
+        ref_high = float(ref_match.group(2)) if ref_match else None
+        result_dt = _extract_date(source_excerpt, document_date)
+
+        lab_norm = normalize_lab_result(test_name, val, unit)
+        base_conf = 0.95 if lab_norm.matched else 0.45
+        confidence = _adjust_confidence(base_conf, source_excerpt)
+
+        return ExtractedLabResult(
+            test_name=test_name,
+            value=val,
+            unit=unit,
+            reference_low=ref_low,
+            reference_high=ref_high,
+            result_date=result_dt,
+            confidence=confidence,
+            source_excerpt=source_excerpt,
+        )
+
+    def _parse_diagnosis_line(
+        self,
+        body: str,
+        source_excerpt: str,
+        document_date: date | None,
+    ) -> ExtractedDiagnosis | None:
+        if not body:
+            return None
+        recorded_dt = _extract_date(body, document_date)
+        lowered = body.lower()
+        status = DiagnosisStatus.ACTIVE
+        if "resolved" in lowered:
+            status = DiagnosisStatus.RESOLVED
+        elif "revised" in lowered or "ruled out" in lowered:
+            status = DiagnosisStatus.REVISED
+
+        name = re.split(r"\s*(?:\(|\[|—|--|-|;)", body, maxsplit=1)[0].strip()
+        if not name:
+            name = body.strip()
+
+        confidence = _adjust_confidence(0.92, source_excerpt)
+        return ExtractedDiagnosis(
+            name=name,
+            status=status,
+            recorded_date=recorded_dt,
+            confidence=confidence,
+            source_excerpt=source_excerpt,
+        )
+
+    def _parse_allergy_line(
+        self,
+        body: str,
+        source_excerpt: str,
+        document_date: date | None,
+    ) -> ExtractedAllergy | None:
+        if not body:
+            return None
+        recorded_dt = _extract_date(body, document_date)
+        lowered = body.lower()
+
+        if "nkda" in lowered or "no known" in lowered:
+            return ExtractedAllergy(
+                substance="No Known Drug Allergies (NKDA)",
+                reaction="None",
+                severity="none",
+                recorded_date=recorded_dt,
+                confidence=0.96,
+                source_excerpt=source_excerpt,
+            )
+
+        severity = "moderate"
+        for candidate_sev in ("severe", "moderate", "mild", "none"):
+            if re.search(rf"\b{candidate_sev}\b", lowered):
+                severity = candidate_sev
+                break
+
+        # Extract substance before reaction separator or parenthetical details.
+        cleaned_main = re.split(r"\s*(?:\(|\[)", body, maxsplit=1)[0].strip()
+        parts = re.split(r"\s*(?:—|--|-|:|,)\s*", cleaned_main, maxsplit=1)
+        substance = parts[0].strip()
+        reaction = parts[1].strip() if len(parts) > 1 and parts[1].strip() else None
+
+        if not reaction:
+            paren = re.search(r"\(([^)]+)\)", body)
+            if paren:
+                tokens = [
+                    tok.strip()
+                    for tok in paren.group(1).split(",")
+                    if tok.strip()
+                    and tok.strip().lower() not in {"severe", "moderate", "mild", "none"}
+                    and not _ISO_DATE_RE.fullmatch(tok.strip())
+                ]
+                if tokens:
+                    reaction = ", ".join(tokens)
+
+        confidence = _adjust_confidence(0.93, source_excerpt)
+        return ExtractedAllergy(
+            substance=substance,
+            reaction=reaction,
+            severity=severity,
+            recorded_date=recorded_dt,
+            confidence=confidence,
+            source_excerpt=source_excerpt,
+        )
+
+
+class LLMDocumentExtractor(DocumentExtractor):
+    """External LLM-backed structured extractor behind the DocumentExtractor interface."""
+
+    def __init__(
+        self,
+        *,
+        provider: str,
+        api_key: str,
+        model: str,
+        base_url: str | None = None,
+        timeout_seconds: float = 30.0,
+    ) -> None:
+        if not api_key or not api_key.strip():
+            raise DocumentExtractionError(
+                f"LLM_API_KEY is required when LLM_PROVIDER='{provider}'."
+            )
+        self.provider = provider.strip().lower()
+        self.api_key = api_key.strip()
+        self.model = model
+        self.base_url = base_url.strip().rstrip("/") if base_url else None
+        self.timeout_seconds = timeout_seconds
+
+    def extract(
+        self,
+        document_text: str,
+        *,
+        document_type: DocumentType,
+        document_date: date | None = None,
+    ) -> DocumentExtractionPayload:
+        if not isinstance(document_text, str) or not document_text.strip():
+            raise DocumentExtractionError("Document text cannot be empty.")
+
+        schema = DocumentExtractionPayload.model_json_schema()
+        system_prompt = (
+            "You are a clinical information extraction assistant. Extract only explicitly "
+            "stated medications, lab results, diagnoses, and allergies from the provided text. "
+            "Never invent missing values or guess uncertain terms; reflect uncertainty with a "
+            "lower confidence score (0.0-1.0). Include the exact verbatim source_excerpt for "
+            "every extracted item. Return strictly valid JSON matching the schema."
+        )
+        user_prompt = (
+            f"Document type: {document_type.value}\n"
+            f"Document date: {document_date.isoformat() if document_date else 'unknown'}\n\n"
+            f"Document text:\n{document_text}"
+        )
+
+        try:
+            if self.provider == "openai":
+                raw_json = self._call_openai(system_prompt, user_prompt, schema)
+            elif self.provider == "gemini":
+                raw_json = self._call_gemini(system_prompt, user_prompt, schema)
+            else:
+                raise DocumentExtractionError(f"Unsupported LLM provider '{self.provider}'.")
+            return DocumentExtractionPayload.model_validate_json(raw_json)
+        except (httpx.HTTPError, KeyError, IndexError, TypeError, ValidationError, json.JSONDecodeError) as exc:
+            raise DocumentExtractionError(f"LLM extraction failed: {exc}") from exc
+
+    def _call_openai(
+        self,
+        system_prompt: str,
+        user_prompt: str,
+        schema: dict[str, Any],
+    ) -> str:
+        url = f"{self.base_url or 'https://api.openai.com/v1'}/chat/completions"
+        payload = {
+            "model": self.model,
+            "temperature": 0.0,
+            "messages": [
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": user_prompt},
+            ],
+            "response_format": {
+                "type": "json_schema",
+                "json_schema": {
+                    "name": "document_extraction",
+                    "strict": False,
+                    "schema": schema,
+                },
+            },
+        }
+        headers = {"Authorization": f"Bearer {self.api_key}"}
+        with httpx.Client(timeout=self.timeout_seconds) as client:
+            resp = client.post(url, json=payload, headers=headers)
+            resp.raise_for_status()
+            data = resp.json()
+        return str(data["choices"][0]["message"]["content"])
+
+    def _call_gemini(
+        self,
+        system_prompt: str,
+        user_prompt: str,
+        schema: dict[str, Any],
+    ) -> str:
+        base = self.base_url or "https://generativelanguage.googleapis.com/v1beta"
+        url = f"{base}/models/{self.model}:generateContent"
+        payload = {
+            "systemInstruction": {"parts": [{"text": system_prompt}]},
+            "contents": [{"role": "user", "parts": [{"text": user_prompt}]}],
+            "generationConfig": {
+                "temperature": 0.0,
+                "responseMimeType": "application/json",
+                "responseJsonSchema": schema,
+            },
+        }
+        headers = {"x-goog-api-key": self.api_key}
+        with httpx.Client(timeout=self.timeout_seconds) as client:
+            resp = client.post(url, json=payload, headers=headers)
+            resp.raise_for_status()
+            data = resp.json()
+        return str(data["candidates"][0]["content"]["parts"][0]["text"])
+
+
+def get_document_extractor(settings: Settings | None = None) -> DocumentExtractor:
+    """Resolve the configured DocumentExtractor implementation."""
+    cfg = settings or get_settings()
+    provider = cfg.llm_provider.strip().lower()
+    if provider == "mock" or (provider == "auto" and not cfg.llm_api_key):
+        return MockDocumentExtractor()
+    effective_provider = "openai" if provider == "auto" else provider
+    return LLMDocumentExtractor(
+        provider=effective_provider,
+        api_key=cfg.llm_api_key or "",
+        model=cfg.llm_model,
+        base_url=cfg.llm_base_url,
+        timeout_seconds=cfg.llm_timeout_seconds,
+    )
+
+
+@dataclass(frozen=True)
+class ExtractedRecordItem:
+    """Persisted extracted record paired with provenance metadata."""
+
+    record_id: int
+    source_excerpt: str
+    confidence: float
+    record: Any
+
+
+@dataclass(frozen=True)
+class IngestDocumentResult:
+    """Outcome of ingesting, extracting, normalizing, and analyzing a medical document."""
+
+    document: MedicalDocument
+    status_transitions: tuple[ProcessingStatus, ...]
+    medications: tuple[ExtractedRecordItem, ...]
+    labs: tuple[ExtractedRecordItem, ...]
+    diagnoses: tuple[ExtractedRecordItem, ...]
+    allergies: tuple[ExtractedRecordItem, ...]
+    extraction_notes: tuple[str, ...]
+    analysis: PatientAnalysisResult
+
+
+def ingest_document(
+    db: Session,
+    *,
+    patient_id: str,
+    document_type: DocumentType,
+    document_text: str,
+    original_filename: str | None = None,
+    document_date: date | None = None,
+    extractor: DocumentExtractor | None = None,
+) -> IngestDocumentResult:
+    """Ingest raw medical document text, extract records, normalize, and run conflict detection."""
+    if not isinstance(document_text, str) or not document_text.strip():
+        raise DocumentExtractionError("Document text cannot be empty.")
+
+    effective_date = document_date or datetime.now(timezone.utc).date()
+    doc_id = f"DOC-ING-{uuid4().hex[:10].upper()}"
+    filename = (
+        original_filename.strip()
+        if original_filename and original_filename.strip()
+        else f"{effective_date.isoformat()}_{document_type.value}.txt"
+    )
+    upload_dt = (
+        datetime(document_date.year, document_date.month, document_date.day, 9, 0, 0, tzinfo=timezone.utc)
+        if document_date
+        else datetime.now(timezone.utc)
+    )
+
+    transitions: list[ProcessingStatus] = [ProcessingStatus.PENDING]
+    doc = MedicalDocument(
+        document_id=doc_id,
+        patient_id=patient_id,
+        document_type=document_type,
+        original_filename=filename,
+        upload_date=upload_dt,
+        processing_status=ProcessingStatus.PENDING,
+    )
+    db.add(doc)
+    db.commit()
+
+    transitions.append(ProcessingStatus.PROCESSING)
+    doc.processing_status = ProcessingStatus.PROCESSING
+    db.commit()
+
+    active_extractor = extractor or get_document_extractor()
+    try:
+        extracted = active_extractor.extract(
+            document_text,
+            document_type=document_type,
+            document_date=effective_date,
+        )
+
+        med_items: list[ExtractedRecordItem] = []
+        for med_in in extracted.medications:
+            med_row = Medication(
+                patient_id=patient_id,
+                document_id=doc.document_id,
+                drug_name=med_in.drug_name,
+                normalized_name=None,
+                dose_value=med_in.dose_value,
+                dose_unit=med_in.dose_unit,
+                frequency=med_in.frequency,
+                start_date=med_in.start_date or effective_date,
+                prescriber=med_in.prescriber,
+            )
+            db.add(med_row)
+            db.flush()
+            db.add(
+                RecordProvenance(
+                    document_id=doc.document_id,
+                    record_type="medication",
+                    record_id=med_row.id,
+                    source_excerpt=med_in.source_excerpt,
+                    extraction_confidence=med_in.confidence,
+                )
+            )
+            med_items.append(
+                ExtractedRecordItem(
+                    record_id=med_row.id,
+                    source_excerpt=med_in.source_excerpt,
+                    confidence=med_in.confidence,
+                    record=med_row,
+                )
+            )
+
+        lab_items: list[ExtractedRecordItem] = []
+        for lab_in in extracted.labs:
+            lab_row = LabResult(
+                patient_id=patient_id,
+                document_id=doc.document_id,
+                test_name=lab_in.test_name,
+                value=lab_in.value,
+                unit=lab_in.unit,
+                normalized_value=None,
+                normalized_unit=None,
+                reference_low=lab_in.reference_low,
+                reference_high=lab_in.reference_high,
+                result_date=lab_in.result_date or effective_date,
+            )
+            db.add(lab_row)
+            db.flush()
+            db.add(
+                RecordProvenance(
+                    document_id=doc.document_id,
+                    record_type="lab_result",
+                    record_id=lab_row.id,
+                    source_excerpt=lab_in.source_excerpt,
+                    extraction_confidence=lab_in.confidence,
+                )
+            )
+            lab_items.append(
+                ExtractedRecordItem(
+                    record_id=lab_row.id,
+                    source_excerpt=lab_in.source_excerpt,
+                    confidence=lab_in.confidence,
+                    record=lab_row,
+                )
+            )
+
+        diag_items: list[ExtractedRecordItem] = []
+        for diag_in in extracted.diagnoses:
+            diag_row = Diagnosis(
+                patient_id=patient_id,
+                document_id=doc.document_id,
+                name=diag_in.name,
+                status=diag_in.status,
+                recorded_date=diag_in.recorded_date or effective_date,
+            )
+            db.add(diag_row)
+            db.flush()
+            db.add(
+                RecordProvenance(
+                    document_id=doc.document_id,
+                    record_type="diagnosis",
+                    record_id=diag_row.id,
+                    source_excerpt=diag_in.source_excerpt,
+                    extraction_confidence=diag_in.confidence,
+                )
+            )
+            diag_items.append(
+                ExtractedRecordItem(
+                    record_id=diag_row.id,
+                    source_excerpt=diag_in.source_excerpt,
+                    confidence=diag_in.confidence,
+                    record=diag_row,
+                )
+            )
+
+        allergy_items: list[ExtractedRecordItem] = []
+        for allergy_in in extracted.allergies:
+            allergy_row = Allergy(
+                patient_id=patient_id,
+                document_id=doc.document_id,
+                substance=allergy_in.substance,
+                reaction=allergy_in.reaction,
+                severity=allergy_in.severity,
+                recorded_date=allergy_in.recorded_date or effective_date,
+            )
+            db.add(allergy_row)
+            db.flush()
+            db.add(
+                RecordProvenance(
+                    document_id=doc.document_id,
+                    record_type="allergy",
+                    record_id=allergy_row.id,
+                    source_excerpt=allergy_in.source_excerpt,
+                    extraction_confidence=allergy_in.confidence,
+                )
+            )
+            allergy_items.append(
+                ExtractedRecordItem(
+                    record_id=allergy_row.id,
+                    source_excerpt=allergy_in.source_excerpt,
+                    confidence=allergy_in.confidence,
+                    record=allergy_row,
+                )
+            )
+
+        analysis = analyze_patient(db, patient_id=patient_id, commit=False)
+        transitions.append(ProcessingStatus.COMPLETED)
+        doc.processing_status = ProcessingStatus.COMPLETED
+        db.commit()
+        db.refresh(doc)
+        for item in med_items + lab_items:
+            db.refresh(item.record)
+    except Exception as exc:
+        db.rollback()
+        persisted_doc = db.get(MedicalDocument, doc.id)
+        if persisted_doc is not None:
+            persisted_doc.processing_status = ProcessingStatus.FAILED
+            db.commit()
+        if isinstance(exc, DocumentExtractionError):
+            raise DocumentExtractionError(str(exc), document_id=doc.document_id) from exc
+        raise DocumentExtractionError(
+            f"Document ingestion failed: {exc}",
+            document_id=doc.document_id,
+        ) from exc
+
+    return IngestDocumentResult(
+        document=doc,
+        status_transitions=tuple(transitions),
+        medications=tuple(med_items),
+        labs=tuple(lab_items),
+        diagnoses=tuple(diag_items),
+        allergies=tuple(allergy_items),
+        extraction_notes=tuple(extracted.extraction_notes),
+        analysis=analysis,
+    )

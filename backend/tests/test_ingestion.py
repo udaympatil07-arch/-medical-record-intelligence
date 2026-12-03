@@ -1,0 +1,262 @@
+"""Tests for Phase 4 document ingestion, extraction, provenance, and status transitions."""
+
+from datetime import date
+import json
+
+from fastapi.testclient import TestClient
+import httpx
+import pytest
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.api.routes.documents import get_extractor_dependency
+from app.core.config import Settings
+from app.database.models import (
+    DiagnosisStatus,
+    DocumentType,
+    MedicalDocument,
+    ProcessingStatus,
+    RecordProvenance,
+)
+from app.services.extraction import (
+    DocumentExtractionError,
+    DocumentExtractionPayload,
+    DocumentExtractor,
+    LLMDocumentExtractor,
+    MockDocumentExtractor,
+    get_document_extractor,
+)
+
+
+def test_mock_extractor_parses_all_entity_types_with_excerpts() -> None:
+    """MockDocumentExtractor parses meds, labs, diagnoses, allergies, and keeps verbatim excerpts."""
+    text = (
+        "Allergy: Penicillin - Anaphylaxis (severe, 2024-03-14)\n"
+        "Rx: Lipitor 20 mg once daily by Dr. Evelyn Reed (2026-01-18)\n"
+        "Lab: Serum Creatinine: 176.8 umol/L (ref 53-106) on 2026-02-01\n"
+        "Diagnosis: Type 2 Diabetes Mellitus (revised, 2026-02-02)\n"
+        "Rx: UnknownExperimentalX ? possible\n"
+    )
+    extractor = MockDocumentExtractor()
+    payload = extractor.extract(
+        text,
+        document_type=DocumentType.CLINICAL_RECORD,
+        document_date=date(2026, 2, 2),
+    )
+
+    assert len(payload.allergies) == 1
+    assert payload.allergies[0].substance == "Penicillin"
+    assert payload.allergies[0].severity == "severe"
+    assert "Penicillin - Anaphylaxis" in payload.allergies[0].source_excerpt
+
+    assert len(payload.medications) == 2
+    assert payload.medications[0].drug_name == "Lipitor"
+    assert payload.medications[0].dose_value == 20.0
+    assert payload.medications[0].dose_unit == "mg"
+    assert payload.medications[0].prescriber == "Dr. Evelyn Reed"
+    assert payload.medications[0].confidence >= 0.9
+    assert "Lipitor 20 mg" in payload.medications[0].source_excerpt
+
+    # Unknown/uncertain medication receives explicitly low confidence
+    assert payload.medications[1].drug_name == "UnknownExperimentalX"
+    assert payload.medications[1].confidence <= 0.55
+
+    assert len(payload.labs) == 1
+    assert payload.labs[0].test_name == "Serum Creatinine"
+    assert payload.labs[0].value == 176.8
+    assert payload.labs[0].unit == "umol/L"
+    assert payload.labs[0].reference_low == 53.0
+    assert payload.labs[0].reference_high == 106.0
+
+    assert len(payload.diagnoses) == 1
+    assert payload.diagnoses[0].name == "Type 2 Diabetes Mellitus"
+    assert payload.diagnoses[0].status == DiagnosisStatus.REVISED
+
+
+def test_get_document_extractor_and_llm_strict_schema(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Factory defaults to MockDocumentExtractor with no key and validates LLM JSON strictly."""
+    assert isinstance(get_document_extractor(Settings(llm_provider="mock")), MockDocumentExtractor)
+    assert isinstance(
+        get_document_extractor(Settings(llm_provider="auto", llm_api_key=None)),
+        MockDocumentExtractor,
+    )
+
+    with pytest.raises(DocumentExtractionError):
+        LLMDocumentExtractor(provider="openai", api_key="", model="gpt-4o-mini")
+
+    # Verify LLMDocumentExtractor validates strict JSON via mocked httpx transport
+    valid_json = json.dumps(
+        {
+            "medications": [
+                {
+                    "drug_name": "Metformin",
+                    "dose_value": 500.0,
+                    "dose_unit": "mg",
+                    "frequency": "twice daily",
+                    "start_date": "2026-02-01",
+                    "prescriber": "Dr. Test",
+                    "confidence": 0.93,
+                    "source_excerpt": "Metformin 500 mg twice daily",
+                }
+            ],
+            "labs": [],
+            "diagnoses": [],
+            "allergies": [],
+            "extraction_notes": ["Mocked OpenAI response"],
+        }
+    )
+
+    class _FakeResponse:
+        def __init__(self, body: dict) -> None:
+            self._body = body
+
+        def raise_for_status(self) -> None:
+            return None
+
+        def json(self) -> dict:
+            return self._body
+
+    class _FakeClient:
+        def __init__(self, *args, **kwargs) -> None:
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args) -> None:
+            return None
+
+        def post(self, *args, **kwargs):
+            return _FakeResponse({"choices": [{"message": {"content": valid_json}}]})
+
+    monkeypatch.setattr(httpx, "Client", _FakeClient)
+    llm_ext = get_document_extractor(
+        Settings(llm_provider="openai", llm_api_key="test-key-from-env", llm_model="gpt-4o-mini")
+    )
+    assert isinstance(llm_ext, LLMDocumentExtractor)
+    parsed = llm_ext.extract(
+        "Metformin 500 mg twice daily",
+        document_type=DocumentType.PRESCRIPTION,
+        document_date=date(2026, 2, 1),
+    )
+    assert len(parsed.medications) == 1
+    assert parsed.medications[0].source_excerpt == "Metformin 500 mg twice daily"
+
+    # Malformed JSON from LLM must fail with DocumentExtractionError
+    class _BadClient(_FakeClient):
+        def post(self, *args, **kwargs):
+            return _FakeResponse({"choices": [{"message": {"content": "{not-valid-json"}}]})
+
+    monkeypatch.setattr(httpx, "Client", _BadClient)
+    with pytest.raises(DocumentExtractionError):
+        llm_ext.extract("text", document_type=DocumentType.PRESCRIPTION)
+
+
+def test_ingest_document_endpoint_extracts_normalizes_and_detects_conflicts(
+    client: TestClient,
+    db_engine,
+) -> None:
+    """POST /api/v1/patients/{id}/documents extracts items, normalizes, and updates findings."""
+    # PAT-SYNTH-008 starts with Lisinopril (idx 8 % 5 == 3 -> Amlodipine, wait let's check idx=10 -> Lisinopril!)
+    # Use PAT-SYNTH-010 (has Lisinopril + Latex allergy, 0 initial findings)
+    doc_payload = {
+        "document_type": "clinical_record",
+        "original_filename": "2026-02-20_cardiology_consult.txt",
+        "document_date": "2026-02-20",
+        "document_text": (
+            "Cardiology Consult Note\n"
+            "Rx: Klor-Con 20 mg once daily by Dr. Marcus Chen\n"
+            "Lab: Serum Creatinine: 221.0 umol/L (ref 53-106) on 2026-02-20\n"
+            "Diagnosis: Acute Kidney Injury - active\n"
+        ),
+    }
+    resp = client.post("/api/v1/patients/PAT-SYNTH-010/documents", json=doc_payload)
+    assert resp.status_code == 201
+    body = resp.json()
+
+    assert body["processing_status"] == ProcessingStatus.COMPLETED.value
+    assert body["status_transitions"] == ["pending", "processing", "completed"]
+    assert body["document"]["patient_id"] == "PAT-SYNTH-010"
+    assert body["document"]["original_filename"] == "2026-02-20_cardiology_consult.txt"
+
+    # Extracted items preserve verbatim source excerpts and normalized values
+    assert len(body["extracted"]["medications"]) == 1
+    ext_med = body["extracted"]["medications"][0]
+    assert ext_med["medication"]["normalized_name"] == "potassium chloride"
+    assert "Klor-Con 20 mg" in ext_med["source_excerpt"]
+
+    assert len(body["extracted"]["labs"]) == 1
+    ext_lab = body["extracted"]["labs"][0]
+    assert ext_lab["lab"]["normalized_unit"] == "mg/dL"
+    assert ext_lab["lab"]["normalized_value"] == pytest.approx(2.5, abs=0.01)
+    assert "221.0 umol/L" in ext_lab["source_excerpt"]
+
+    assert len(body["extracted"]["diagnoses"]) == 1
+    assert body["extracted"]["diagnoses"][0]["diagnosis"]["name"] == "Acute Kidney Injury"
+
+    # Conflict engine automatically flagged Lisinopril + Potassium Chloride interaction and high Creatinine
+    finding_types = {f["finding_type"] for f in body["findings"]}
+    assert "drug_interaction" in finding_types
+    assert "abnormal_lab" in finding_types
+
+    # FindingEvidence carries the verbatim source_excerpt persisted in RecordProvenance
+    interaction_finding = next(f for f in body["findings"] if f["finding_type"] == "drug_interaction")
+    assert any("Klor-Con 20 mg once daily" in ev["excerpt"] for ev in interaction_finding["evidence"])
+
+    with Session(db_engine) as verify_db:
+        provenance_rows = verify_db.scalars(
+            select(RecordProvenance).where(
+                RecordProvenance.document_id == body["document"]["document_id"]
+            )
+        ).all()
+        assert len(provenance_rows) == 3
+
+
+def test_ingest_document_failure_marks_status_failed_and_validates_errors(
+    client: TestClient,
+    db_engine,
+) -> None:
+    """Failed extraction marks MedicalDocument as FAILED; missing patient returns 404."""
+    missing = client.post(
+        "/api/v1/patients/PAT-MISSING-999/documents",
+        json={"document_type": "prescription", "document_text": "Rx: Aspirin 81 mg daily"},
+    )
+    assert missing.status_code == 404
+
+    blank = client.post(
+        "/api/v1/patients/PAT-SYNTH-008/documents",
+        json={"document_type": "prescription", "document_text": "   "},
+    )
+    assert blank.status_code == 422
+
+    class _FailingExtractor(DocumentExtractor):
+        def extract(
+            self,
+            document_text: str,
+            *,
+            document_type: DocumentType,
+            document_date: date | None = None,
+        ) -> DocumentExtractionPayload:
+            raise DocumentExtractionError("Simulated extractor schema failure.")
+
+    app = client.app
+    app.dependency_overrides[get_extractor_dependency] = lambda: _FailingExtractor()
+    try:
+        resp = client.post(
+            "/api/v1/patients/PAT-SYNTH-008/documents",
+            json={
+                "document_type": "clinical_record",
+                "original_filename": "corrupted_note.txt",
+                "document_text": "Unparseable corrupted text",
+            },
+        )
+        assert resp.status_code == 422
+    finally:
+        app.dependency_overrides.pop(get_extractor_dependency, None)
+
+    with Session(db_engine) as verify_db:
+        failed_doc = verify_db.scalar(
+            select(MedicalDocument).where(MedicalDocument.original_filename == "corrupted_note.txt")
+        )
+        assert failed_doc is not None
+        assert failed_doc.processing_status == ProcessingStatus.FAILED

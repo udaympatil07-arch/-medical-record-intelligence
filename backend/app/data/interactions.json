@@ -1,0 +1,187 @@
+{
+  "schema_version": "1.0",
+  "interactions": [
+    {
+      "drug_a": "warfarin",
+      "drug_b": "ibuprofen",
+      "severity": "high",
+      "confidence": 0.95,
+      "explanation": "Possible drug interaction: concurrent warfarin (anticoagulant) and ibuprofen (NSAID) may increase gastrointestinal and systemic bleeding risk. Needs clinician review."
+    },
+    {
+      "drug_a": "warfarin",
+      "drug_b": "naproxen",
+      "severity": "high",
+      "confidence": 0.95,
+      "explanation": "Possible drug interaction: concurrent warfarin (anticoagulant) and naproxen (NSAID) may increase bleeding risk. Needs clinician review."
+    },
+    {
+      "drug_a": "warfarin",
+      "drug_b": "aspirin",
+      "severity": "high",
+      "confidence": 0.94,
+      "explanation": "Possible drug interaction: concurrent warfarin and aspirin (antiplatelet) may significantly increase bleeding risk unless intentionally co-prescribed. Needs clinician review."
+    },
+    {
+      "drug_a": "warfarin",
+      "drug_b": "trimethoprim-sulfamethoxazole",
+      "severity": "high",
+      "confidence": 0.94,
+      "explanation": "Possible drug interaction: trimethoprim-sulfamethoxazole can inhibit warfarin metabolism and elevate INR, increasing bleeding risk. Needs clinician review."
+    },
+    {
+      "drug_a": "warfarin",
+      "drug_b": "amiodarone",
+      "severity": "high",
+      "confidence": 0.95,
+      "explanation": "Possible drug interaction: amiodarone inhibits warfarin clearance and may markedly elevate INR and bleeding risk. Needs clinician review."
+    },
+    {
+      "drug_a": "warfarin",
+      "drug_b": "ciprofloxacin",
+      "severity": "high",
+      "confidence": 0.9,
+      "explanation": "Possible drug interaction: ciprofloxacin may potentiate the anticoagulant effect of warfarin and raise INR. Needs clinician review."
+    },
+    {
+      "drug_a": "warfarin",
+      "drug_b": "metronidazole",
+      "severity": "high",
+      "confidence": 0.93,
+      "explanation": "Possible drug interaction: metronidazole inhibits warfarin metabolism and may elevate INR. Needs clinician review."
+    },
+    {
+      "drug_a": "warfarin",
+      "drug_b": "fluoxetine",
+      "severity": "medium",
+      "confidence": 0.88,
+      "explanation": "Possible drug interaction: fluoxetine may increase bleeding risk and warfarin exposure via CYP inhibition and antiplatelet effects. Needs clinician review."
+    },
+    {
+      "drug_a": "apixaban",
+      "drug_b": "ibuprofen",
+      "severity": "high",
+      "confidence": 0.93,
+      "explanation": "Possible drug interaction: concurrent apixaban and ibuprofen (NSAID) increases bleeding risk. Needs clinician review."
+    },
+    {
+      "drug_a": "apixaban",
+      "drug_b": "naproxen",
+      "severity": "high",
+      "confidence": 0.93,
+      "explanation": "Possible drug interaction: concurrent apixaban and naproxen (NSAID) increases bleeding risk. Needs clinician review."
+    },
+    {
+      "drug_a": "rivaroxaban",
+      "drug_b": "ibuprofen",
+      "severity": "high",
+      "confidence": 0.93,
+      "explanation": "Possible drug interaction: concurrent rivaroxaban and ibuprofen (NSAID) increases bleeding risk. Needs clinician review."
+    },
+    {
+      "drug_a": "clopidogrel",
+      "drug_b": "omeprazole",
+      "severity": "high",
+      "confidence": 0.92,
+      "explanation": "Possible drug interaction: omeprazole inhibits CYP2C19 activation of clopidogrel and may reduce antiplatelet efficacy. Needs clinician review."
+    },
+    {
+      "drug_a": "lisinopril",
+      "drug_b": "potassium chloride",
+      "severity": "high",
+      "confidence": 0.93,
+      "explanation": "Possible drug interaction: concurrent ACE inhibitor (lisinopril) and potassium supplementation may increase hyperkalemia risk. Needs clinician review."
+    },
+    {
+      "drug_a": "lisinopril",
+      "drug_b": "spironolactone",
+      "severity": "high",
+      "confidence": 0.92,
+      "explanation": "Possible drug interaction: concurrent ACE inhibitor (lisinopril) and spironolactone increases risk of hyperkalemia and renal dysfunction. Needs clinician review."
+    },
+    {
+      "drug_a": "lisinopril",
+      "drug_b": "ibuprofen",
+      "severity": "medium",
+      "confidence": 0.89,
+      "explanation": "Possible drug interaction: concurrent NSAID (ibuprofen) with ACE inhibitor (lisinopril) may attenuate antihypertensive effect and impair renal perfusion. Needs clinician review."
+    },
+    {
+      "drug_a": "lisinopril",
+      "drug_b": "naproxen",
+      "severity": "medium",
+      "confidence": 0.89,
+      "explanation": "Possible drug interaction: concurrent NSAID (naproxen) with ACE inhibitor (lisinopril) may attenuate antihypertensive effect and impair renal perfusion. Needs clinician review."
+    },
+    {
+      "drug_a": "enalapril",
+      "drug_b": "spironolactone",
+      "severity": "high",
+      "confidence": 0.92,
+      "explanation": "Possible drug interaction: concurrent ACE inhibitor (enalapril) and spironolactone increases risk of hyperkalemia. Needs clinician review."
+    },
+    {
+      "drug_a": "digoxin",
+      "drug_b": "amiodarone",
+      "severity": "high",
+      "confidence": 0.95,
+      "explanation": "Possible drug interaction: amiodarone increases serum digoxin levels and risk of digoxin toxicity. Needs clinician review."
+    },
+    {
+      "drug_a": "digoxin",
+      "drug_b": "furosemide",
+      "severity": "medium",
+      "confidence": 0.88,
+      "explanation": "Possible drug interaction: loop diuretic-induced hypokalemia from furosemide may predispose to digoxin toxicity. Needs clinician review."
+    },
+    {
+      "drug_a": "lithium",
+      "drug_b": "ibuprofen",
+      "severity": "high",
+      "confidence": 0.94,
+      "explanation": "Possible drug interaction: ibuprofen can decrease renal lithium clearance and precipitate lithium toxicity. Needs clinician review."
+    },
+    {
+      "drug_a": "lithium",
+      "drug_b": "lisinopril",
+      "severity": "high",
+      "confidence": 0.93,
+      "explanation": "Possible drug interaction: ACE inhibitors such as lisinopril may reduce renal lithium excretion and increase serum lithium levels. Needs clinician review."
+    },
+    {
+      "drug_a": "lithium",
+      "drug_b": "hydrochlorothiazide",
+      "severity": "high",
+      "confidence": 0.94,
+      "explanation": "Possible drug interaction: thiazide diuretics reduce lithium clearance and increase risk of lithium toxicity. Needs clinician review."
+    },
+    {
+      "drug_a": "simvastatin",
+      "drug_b": "amiodarone",
+      "severity": "high",
+      "confidence": 0.92,
+      "explanation": "Possible drug interaction: amiodarone increases simvastatin exposure and risk of statin-associated myopathy or rhabdomyolysis. Needs clinician review."
+    },
+    {
+      "drug_a": "simvastatin",
+      "drug_b": "amlodipine",
+      "severity": "medium",
+      "confidence": 0.88,
+      "explanation": "Possible drug interaction: amlodipine increases simvastatin systemic exposure, elevating myopathy risk at higher statin doses. Needs clinician review."
+    },
+    {
+      "drug_a": "fluoxetine",
+      "drug_b": "tramadol",
+      "severity": "high",
+      "confidence": 0.93,
+      "explanation": "Possible drug interaction: concurrent fluoxetine and tramadol increases risk of serotonin syndrome and lowers seizure threshold. Needs clinician review."
+    },
+    {
+      "drug_a": "sertraline",
+      "drug_b": "tramadol",
+      "severity": "high",
+      "confidence": 0.93,
+      "explanation": "Possible drug interaction: concurrent sertraline and tramadol increases risk of serotonin syndrome and lowers seizure threshold. Needs clinician review."
+    }
+  ]
+}

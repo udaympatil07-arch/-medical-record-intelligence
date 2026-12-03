@@ -1,0 +1,203 @@
+{
+  "schema_version": "1.0",
+  "generated_at": "2026-12-03T06:30:47.663564+00:00",
+  "synthetic_only": true,
+  "total_patients": 20,
+  "total_documents": 60,
+  "planted_conflicts": [
+    {
+      "conflict_category": "allergy_in_old_doc_with_later_conflicting_prescription",
+      "finding_type": "allergy_conflict",
+      "patient_id": "PAT-SYNTH-001",
+      "finding_id": 1,
+      "document_ids": [
+        "DOC-SYNTH-001",
+        "DOC-SYNTH-003"
+      ],
+      "records": [
+        {
+          "record_type": "allergy",
+          "record_id": 1,
+          "document_id": "DOC-SYNTH-001"
+        },
+        {
+          "record_type": "medication",
+          "record_id": 1,
+          "document_id": "DOC-SYNTH-003"
+        }
+      ],
+      "description": "Severe Penicillin allergy in 2024 clinical record conflicts with 2026 Amoxicillin prescription."
+    },
+    {
+      "conflict_category": "known_drug_drug_interaction_pair",
+      "finding_type": "drug_interaction",
+      "patient_id": "PAT-SYNTH-002",
+      "finding_id": 2,
+      "document_ids": [
+        "DOC-SYNTH-004",
+        "DOC-SYNTH-005"
+      ],
+      "records": [
+        {
+          "record_type": "medication",
+          "record_id": 2,
+          "document_id": "DOC-SYNTH-004"
+        },
+        {
+          "record_type": "medication",
+          "record_id": 3,
+          "document_id": "DOC-SYNTH-005"
+        }
+      ],
+      "description": "Warfarin + Ibuprofen interaction across outpatient prescription and discharge summary."
+    },
+    {
+      "conflict_category": "same_drug_brand_and_generic",
+      "finding_type": "duplicate",
+      "patient_id": "PAT-SYNTH-003",
+      "finding_id": 3,
+      "document_ids": [
+        "DOC-SYNTH-007",
+        "DOC-SYNTH-008"
+      ],
+      "records": [
+        {
+          "record_type": "medication",
+          "record_id": 4,
+          "document_id": "DOC-SYNTH-007"
+        },
+        {
+          "record_type": "medication",
+          "record_id": 5,
+          "document_id": "DOC-SYNTH-008"
+        }
+      ],
+      "description": "Brand Lipitor and generic Atorvastatin both listed as active medications."
+    },
+    {
+      "conflict_category": "lab_values_in_mixed_units_mg_dl_vs_mmol_l",
+      "finding_type": "abnormal_lab",
+      "patient_id": "PAT-SYNTH-004",
+      "finding_id": 4,
+      "document_ids": [
+        "DOC-SYNTH-010",
+        "DOC-SYNTH-011"
+      ],
+      "records": [
+        {
+          "record_type": "lab_result",
+          "record_id": 3,
+          "document_id": "DOC-SYNTH-010",
+          "unit": "mg/dL"
+        },
+        {
+          "record_type": "lab_result",
+          "record_id": 4,
+          "document_id": "DOC-SYNTH-011",
+          "unit": "mmol/L"
+        }
+      ],
+      "description": "Fasting Glucose reported in mg/dL (108.0) in 2025 and mmol/L (6.2) in 2026."
+    },
+    {
+      "conflict_category": "diagnosis_revised_later_still_active_in_older_record",
+      "finding_type": "contradictory_diagnosis",
+      "patient_id": "PAT-SYNTH-005",
+      "finding_id": 5,
+      "document_ids": [
+        "DOC-SYNTH-013",
+        "DOC-SYNTH-014"
+      ],
+      "records": [
+        {
+          "record_type": "diagnosis",
+          "record_id": 5,
+          "document_id": "DOC-SYNTH-013",
+          "status": "active"
+        },
+        {
+          "record_type": "diagnosis",
+          "record_id": 6,
+          "document_id": "DOC-SYNTH-014",
+          "status": "revised"
+        }
+      ],
+      "description": "Type 2 Diabetes Mellitus is active in 2024 record and revised in 2026 discharge summary."
+    },
+    {
+      "conflict_category": "recent_abnormal_lab_among_older_normal_ones",
+      "finding_type": "abnormal_lab",
+      "patient_id": "PAT-SYNTH-006",
+      "finding_id": 6,
+      "document_ids": [
+        "DOC-SYNTH-016",
+        "DOC-SYNTH-017",
+        "DOC-SYNTH-018"
+      ],
+      "records": [
+        {
+          "record_type": "lab_result",
+          "record_id": 6,
+          "document_id": "DOC-SYNTH-016",
+          "value": 0.9
+        },
+        {
+          "record_type": "lab_result",
+          "record_id": 7,
+          "document_id": "DOC-SYNTH-017",
+          "value": 1.0
+        },
+        {
+          "record_type": "lab_result",
+          "record_id": 8,
+          "document_id": "DOC-SYNTH-018",
+          "value": 2.4
+        }
+      ],
+      "description": "Serum Creatinine jumped to 2.4 mg/dL in 2026 after normal 2024 (0.9) and 2025 (1.0) values."
+    },
+    {
+      "conflict_category": "missing_required_info_for_medication",
+      "finding_type": "missing_info",
+      "patient_id": "PAT-SYNTH-007",
+      "finding_id": 7,
+      "document_ids": [
+        "DOC-SYNTH-021"
+      ],
+      "records": [
+        {
+          "record_type": "medication",
+          "record_id": 6,
+          "document_id": "DOC-SYNTH-021",
+          "missing_fields": [
+            "dose_value",
+            "dose_unit",
+            "frequency",
+            "prescriber"
+          ]
+        }
+      ],
+      "description": "Metformin prescription lacks dose_value, dose_unit, frequency, and prescriber."
+    }
+  ],
+  "normal_variation_cases": [
+    {
+      "case_category": "slightly_high_clinically_explained_lab",
+      "patient_id": "PAT-SYNTH-018",
+      "expected_findings": 0,
+      "description": "HbA1c 6.0% (mildly above 5.6% ref) clinically explained by active T2DM with normal renal function."
+    },
+    {
+      "case_category": "same_drug_two_names_dose_titration_no_conflict",
+      "patient_id": "PAT-SYNTH-019",
+      "expected_findings": 0,
+      "description": "Brand Synthroid 50 mcg in 2024 titrated to generic Levothyroxine 75 mcg in 2025."
+    },
+    {
+      "case_category": "resolved_unrelated_diagnosis_and_safe_combination_therapy",
+      "patient_id": "PAT-SYNTH-020",
+      "expected_findings": 0,
+      "description": "Resolved 2024 Acute Bronchitis alongside active Hypertension on safe Lisinopril + Amlodipine."
+    }
+  ]
+}
