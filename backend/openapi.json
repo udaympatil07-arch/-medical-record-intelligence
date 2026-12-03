@@ -1592,6 +1592,76 @@
           }
         }
       }
+    },
+    "/api/v1/reference/coverage": {
+      "get": {
+        "tags": [
+          "Reference Data"
+        ],
+        "summary": "Report reference-data coverage and sources",
+        "description": "Return how many drugs, interactions, allergy classes, and lab tests are loaded and from which sources.",
+        "operationId": "get_reference_coverage_api_v1_reference_coverage_get",
+        "responses": {
+          "200": {
+            "description": "Reference dataset coverage, counts, sources, and fallback warnings.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReferenceCoverageResponse"
+                },
+                "example": {
+                  "drugs": {
+                    "name": "drugs",
+                    "count": 70,
+                    "aliases_count": 320,
+                    "sources": [
+                      "internal table"
+                    ],
+                    "using_fallback": true,
+                    "warning": "Reference drug master file not found; falling back to internal table."
+                  },
+                  "interactions": {
+                    "name": "interactions",
+                    "count": 26,
+                    "aliases_count": 26,
+                    "sources": [
+                      "internal table"
+                    ],
+                    "using_fallback": true,
+                    "file_path": "app/data/interactions.json"
+                  },
+                  "allergy_cross_reactivity": {
+                    "name": "allergy_cross_reactivity",
+                    "count": 6,
+                    "aliases_count": 38,
+                    "sources": [
+                      "internal table"
+                    ],
+                    "using_fallback": true,
+                    "warning": "Reference allergy cross-reactivity file not found; falling back to internal table."
+                  },
+                  "labs": {
+                    "name": "labs",
+                    "count": 21,
+                    "aliases_count": 75,
+                    "sources": [
+                      "internal table"
+                    ],
+                    "using_fallback": true,
+                    "warning": "Reference lab table not found; falling back to internal table."
+                  },
+                  "all_sources": [
+                    "internal table"
+                  ],
+                  "warnings": [
+                    "Reference drug master file not found; falling back to internal table."
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -1683,6 +1753,65 @@
         ],
         "title": "AnalyzeAllResponse",
         "description": "Response payload returned after running conflict analysis across all patients."
+      },
+      "DatasetCoverageItemResponse": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "count": {
+            "type": "integer",
+            "title": "Count"
+          },
+          "aliases_count": {
+            "type": "integer",
+            "title": "Aliases Count"
+          },
+          "sources": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Sources"
+          },
+          "using_fallback": {
+            "type": "boolean",
+            "title": "Using Fallback"
+          },
+          "file_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "File Path"
+          },
+          "warning": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Warning"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "count",
+          "aliases_count",
+          "sources",
+          "using_fallback"
+        ],
+        "title": "DatasetCoverageItemResponse",
+        "description": "Loading status, record count, and source provenance for one reference dataset."
       },
       "DetectedConflictResponse": {
         "properties": {
@@ -3272,6 +3401,47 @@
         ],
         "title": "ProcessingStatus",
         "description": "Lifecycle status of an uploaded medical document."
+      },
+      "ReferenceCoverageResponse": {
+        "properties": {
+          "drugs": {
+            "$ref": "#/components/schemas/DatasetCoverageItemResponse"
+          },
+          "interactions": {
+            "$ref": "#/components/schemas/DatasetCoverageItemResponse"
+          },
+          "allergy_cross_reactivity": {
+            "$ref": "#/components/schemas/DatasetCoverageItemResponse"
+          },
+          "labs": {
+            "$ref": "#/components/schemas/DatasetCoverageItemResponse"
+          },
+          "all_sources": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "All Sources"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Warnings"
+          }
+        },
+        "type": "object",
+        "required": [
+          "drugs",
+          "interactions",
+          "allergy_cross_reactivity",
+          "labs",
+          "all_sources",
+          "warnings"
+        ],
+        "title": "ReferenceCoverageResponse",
+        "description": "Honest summary of loaded reference datasets, record counts, sources, and warnings."
       },
       "SummaryCountsResponse": {
         "properties": {

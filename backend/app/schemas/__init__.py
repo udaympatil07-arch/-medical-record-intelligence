@@ -38,6 +38,10 @@ from app.schemas.patient import (
     PatientListResponse,
     PatientSummaryResponse,
 )
+from app.schemas.reference import (
+    DatasetCoverageItemResponse,
+    ReferenceCoverageResponse,
+)
 from app.schemas.summary import (
     PatientUnifiedSummaryResponse,
     PlainLanguageExplanationResponse,
@@ -48,6 +52,7 @@ from app.schemas.summary import (
 
 __all__ = [
     "AllergyResponse",
+    "DatasetCoverageItemResponse",
     "DetectedConflictResponse",
     "DiagnosisResponse",
     "DocumentIngestRequest",
@@ -79,6 +84,7 @@ __all__ = [
     "PatientSummaryResponse",
     "PatientUnifiedSummaryResponse",
     "PlainLanguageExplanationResponse",
+    "ReferenceCoverageResponse",
     "SummaryCountsResponse",
     "SummaryFindingResponse",
     "TimelineRecordResponse",

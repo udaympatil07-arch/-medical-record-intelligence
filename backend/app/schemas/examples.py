@@ -502,3 +502,55 @@ EVALUATION_RESPONSES: dict[int | str, dict[str, Any]] = {
         },
     },
 }
+
+REFERENCE_COVERAGE_RESPONSES: dict[int | str, dict[str, Any]] = {
+    200: {
+        "description": "Reference dataset coverage, counts, sources, and fallback warnings.",
+        "content": {
+            "application/json": {
+                "example": {
+                    "drugs": {
+                        "name": "drugs",
+                        "count": 70,
+                        "aliases_count": 320,
+                        "sources": ["internal table"],
+                        "using_fallback": True,
+                        "file_path": None,
+                        "warning": "Reference drug master file not found; falling back to internal table.",
+                    },
+                    "interactions": {
+                        "name": "interactions",
+                        "count": 26,
+                        "aliases_count": 26,
+                        "sources": ["internal table"],
+                        "using_fallback": True,
+                        "file_path": "app/data/interactions.json",
+                        "warning": None,
+                    },
+                    "allergy_cross_reactivity": {
+                        "name": "allergy_cross_reactivity",
+                        "count": 6,
+                        "aliases_count": 38,
+                        "sources": ["internal table"],
+                        "using_fallback": True,
+                        "file_path": None,
+                        "warning": "Reference allergy cross-reactivity file not found; falling back to internal table.",
+                    },
+                    "labs": {
+                        "name": "labs",
+                        "count": 21,
+                        "aliases_count": 75,
+                        "sources": ["internal table"],
+                        "using_fallback": True,
+                        "file_path": None,
+                        "warning": "Reference lab table not found; falling back to internal table.",
+                    },
+                    "all_sources": ["internal table"],
+                    "warnings": [
+                        "Reference drug master file not found; falling back to internal table."
+                    ],
+                }
+            }
+        },
+    }
+}

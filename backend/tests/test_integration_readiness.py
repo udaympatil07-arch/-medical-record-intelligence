@@ -22,6 +22,7 @@ EXPECTED_ENDPOINTS: set[tuple[str, str]] = {
     ("/api/v1/analyze-all", "post"),
     ("/api/v1/patients/{patient_id}/summary", "get"),
     ("/api/v1/evaluation/report", "get"),
+    ("/api/v1/reference/coverage", "get"),
 }
 
 

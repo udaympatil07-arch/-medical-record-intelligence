@@ -125,3 +125,8 @@ All routes are mounted under `/api/v1`. Every error response uses the standardiz
 | `POST` | `/api/v1/analyze-all` | — | `AnalyzeAllResponse` | Idempotently normalize and run conflict detection across all patients |
 | `GET` | `/api/v1/patients/{patient_id}/summary` | `sort_order` (`asc`/`desc`), `include_explanations` | `PatientUnifiedSummaryResponse` | Unified chronological timeline with findings and optional AI-labelled explanations |
 | `GET` | `/api/v1/evaluation/report` | `run_analysis` (`true`/`false`) | `EvaluationReportResponse` | Precision, recall, F1, false alarms, and normal-variation report vs `ground_truth.json` |
+| `GET` | `/api/v1/reference/coverage` | — | `ReferenceCoverageResponse` | Reports loaded drug, interaction, allergy, and lab counts, sources, and fallback warnings |
+
+## Importing External Reference Data
+
+See [app/data/README.md](app/data/README.md) for dataset download links, license details, expected raw CSV/TSV schemas in `app/data/raw/`, and importer commands (`python -m app.data.import_drugs`, `import_interactions`, `import_allergies`, `import_labs`).
