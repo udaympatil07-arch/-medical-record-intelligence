@@ -173,3 +173,28 @@ def test_patient_summary_error_responses(client: TestClient) -> None:
     bad_sort = client.get("/api/v1/patients/PAT-SYNTH-001/summary?sort_order=random")
     assert bad_sort.status_code == 422
     assert bad_sort.json()["error_code"] == "VALIDATION_ERROR"
+
+
+def test_patient_summary_falls_back_when_llm_unavailable(
+    client: TestClient,
+) -> None:
+    """When the external LLM fails (e.g. 503), summary endpoint still returns 200 with mock fallback."""
+    from fastapi import FastAPI
+    from app.api.routes.summary import get_explainer_dependency
+
+    class _FailingExplainer:
+        def explain(self, finding: Finding):
+            raise FindingExplanationError("Simulated 503 Service Unavailable")
+
+    app = client.app
+    assert isinstance(app, FastAPI)
+    app.dependency_overrides[get_explainer_dependency] = lambda: _FailingExplainer()
+    try:
+        resp = client.get("/api/v1/patients/PAT-SYNTH-002/summary?include_explanations=true")
+        assert resp.status_code == 200
+        payload = resp.json()
+        assert payload["explanations_included"] is True
+        assert len(payload["findings"]) >= 1
+        assert payload["findings"][0]["plain_language_explanation"]["provider"] == "mock"
+    finally:
+        app.dependency_overrides.pop(get_explainer_dependency, None)

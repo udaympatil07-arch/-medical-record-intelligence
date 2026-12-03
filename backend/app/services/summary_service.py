@@ -5,6 +5,7 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from datetime import date
+import logging
 from typing import Any, Literal
 
 import httpx
@@ -300,13 +301,25 @@ def build_patient_summary(
     }
 
     active_explainer = (explainer or get_finding_explainer()) if include_explanations else None
+    fallback_explainer = MockFindingExplainer() if include_explanations else None
     finding_items: list[SummaryFindingItem] = []
     finding_by_id: dict[int, SummaryFindingItem] = {}
     findings_by_record: dict[tuple[str, int], list[SummaryFindingItem]] = {}
     findings_by_doc: dict[str, list[SummaryFindingItem]] = {}
 
     for finding in findings:
-        plain = active_explainer.explain(finding) if active_explainer is not None else None
+        if active_explainer is not None:
+            try:
+                plain = active_explainer.explain(finding)
+            except FindingExplanationError as exc:
+                logging.getLogger(__name__).warning(
+                    "Falling back to mock explanation for finding %s: %s",
+                    finding.id,
+                    exc,
+                )
+                plain = fallback_explainer.explain(finding) if fallback_explainer else None
+        else:
+            plain = None
         item = SummaryFindingItem(finding=finding, plain_explanation=plain)
         finding_items.append(item)
         finding_by_id[finding.id] = item

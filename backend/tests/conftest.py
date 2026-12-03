@@ -69,6 +69,8 @@ def client(db_engine: Engine, test_db_url: str) -> Generator[TestClient, None, N
         database_url=test_db_url,
         environment="test",
         seed_synthetic_data=False,
+        llm_provider="mock",
+        llm_api_key=None,
     )
     test_app = create_app(custom_settings=test_settings)
 

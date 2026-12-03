@@ -4,6 +4,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from 'react';
@@ -105,9 +106,11 @@ export function MediTraceProvider({ children }: { children: ReactNode }) {
   const [selectedDocumentId, setSelectedDocumentId] = useState<string | null>('doc-ev-1');
   const [isReEvaluating, setIsReEvaluating] = useState(false);
   const [lastReEvaluationLabel, setLastReEvaluationLabel] = useState('Baseline synthetic load');
+  const hydratedPatientsRef = useRef<Set<string>>(new Set());
 
   const applyLoadedResult = useCallback(
     (result: Awaited<ReturnType<MediTraceDataAdapter['loadLiveSnapshot']>>) => {
+      hydratedPatientsRef.current.clear();
       setSnapshot(result.snapshot);
       setIsLiveBackend(result.isLiveBackend);
       setBackendModeLabel(result.modeLabel);
@@ -157,6 +160,27 @@ export function MediTraceProvider({ children }: { children: ReactNode }) {
       cancelled = true;
     };
   }, [applyLoadedResult]);
+
+  useEffect(() => {
+    if (!isLiveBackend || !activePatientId) return;
+    if (hydratedPatientsRef.current.has(activePatientId)) return;
+    hydratedPatientsRef.current.add(activePatientId);
+
+    let cancelled = false;
+    mediTraceAdapter
+      .fetchPatientBundle(activePatientId)
+      .then((bundle) => {
+        if (!cancelled) {
+          setSnapshot((prev) => mergePatientBundle(prev, bundle));
+        }
+      })
+      .catch(() => {
+        /* keep already-loaded non-explanation summary if transient fetch fails */
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [activePatientId, isLiveBackend]);
 
   const triggerMockReEvaluation = useCallback(
     (patientId: string, reason: string) => {

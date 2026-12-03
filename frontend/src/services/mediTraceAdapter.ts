@@ -603,9 +603,16 @@ class MediTraceBackendAdapter implements MediTraceDataAdapter {
         throw new Error('Backend returned 0 patients.');
       }
 
-      const summaries = await Promise.all(
-        patientList.patients.map((p) => backendApi.getPatientSummary(p.patient_id, 'asc', true))
+      const settled = await Promise.allSettled(
+        patientList.patients.map((p) => backendApi.getPatientSummary(p.patient_id, 'asc', false))
       );
+      const summaries = settled
+        .filter((r): r is PromiseFulfilledResult<BackendPatientUnifiedSummaryResponse> => r.status === 'fulfilled')
+        .map((r) => r.value);
+
+      if (summaries.length === 0) {
+        throw new Error('Backend failed to load patient summaries.');
+      }
 
       const patients: Patient[] = [];
       const documents: ClinicalDocument[] = [];
@@ -663,8 +670,13 @@ class MediTraceBackendAdapter implements MediTraceDataAdapter {
   }
 
   async fetchPatientBundle(patientId: string) {
-    const summary = await backendApi.getPatientSummary(patientId, 'asc', true);
-    return mapBackendSummaryToBundle(summary);
+    try {
+      const summary = await backendApi.getPatientSummary(patientId, 'asc', true);
+      return mapBackendSummaryToBundle(summary);
+    } catch {
+      const summary = await backendApi.getPatientSummary(patientId, 'asc', false);
+      return mapBackendSummaryToBundle(summary);
+    }
   }
 
   async uploadLiveDocument(input: UploadDocumentInput) {
