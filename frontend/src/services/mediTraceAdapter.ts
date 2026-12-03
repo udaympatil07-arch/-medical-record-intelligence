@@ -66,6 +66,8 @@ export interface UploadDocumentInput {
   language: DocumentLanguage;
   versionStatus: DocumentVersionStatus;
   sampleContent?: string;
+  fileBase64?: string;
+  mimeType?: string;
 }
 
 export interface LiveSnapshotLoadResult {
@@ -685,13 +687,13 @@ class MediTraceBackendAdapter implements MediTraceDataAdapter {
   }
 
   async uploadLiveDocument(input: UploadDocumentInput) {
-    const text =
-      input.sampleContent?.trim() ||
-      `Clinical document ${input.fileName} (${input.documentType})`;
+    const text = input.sampleContent?.trim() ?? '';
     const ingest = await backendApi.ingestDocument(input.patientId, {
       document_type: mapFrontendDocTypeToBackend(input.documentType),
       document_text: text,
       original_filename: input.fileName,
+      file_base64: input.fileBase64,
+      mime_type: input.mimeType,
     });
     const bundle = await this.fetchPatientBundle(input.patientId);
     return { ingest, bundle };

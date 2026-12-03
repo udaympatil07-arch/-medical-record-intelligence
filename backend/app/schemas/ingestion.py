@@ -2,7 +2,7 @@
 
 from datetime import date
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, model_validator
 
 from app.database.models import DocumentType, ProcessingStatus
 from app.schemas.clinical import (
@@ -17,12 +17,12 @@ from app.schemas.patient import MedicalDocumentResponse
 
 
 class DocumentIngestRequest(BaseModel):
-    """Request payload for ingesting raw medical document text."""
+    """Request payload for ingesting raw medical document text or base64 image/PDF."""
 
     document_type: DocumentType
     document_text: str = Field(
-        min_length=1,
-        description="Raw text content of the medical document.",
+        default="",
+        description="Raw text content of the medical document (optional when file_base64 is provided).",
     )
     original_filename: str | None = Field(
         default=None,
@@ -33,13 +33,23 @@ class DocumentIngestRequest(BaseModel):
         default=None,
         description="Optional document date (YYYY-MM-DD) used as fallback for extracted entries.",
     )
+    file_base64: str | None = Field(
+        default=None,
+        description="Optional base64-encoded binary file content (.png, .jpg, .pdf).",
+    )
+    mime_type: str | None = Field(
+        default=None,
+        max_length=128,
+        description="MIME type corresponding to file_base64 (e.g., image/png, image/jpeg, application/pdf).",
+    )
 
-    @field_validator("document_text")
-    @classmethod
-    def _validate_non_blank(cls, value: str) -> str:
-        if not value.strip():
-            raise ValueError("document_text must contain non-whitespace characters.")
-        return value
+    @model_validator(mode="after")
+    def _validate_content_present(self) -> "DocumentIngestRequest":
+        has_text = bool(self.document_text and self.document_text.strip())
+        has_file = bool(self.file_base64 and self.file_base64.strip())
+        if not has_text and not has_file:
+            raise ValueError("document_text or file_base64 must contain non-whitespace content.")
+        return self
 
 
 class ExtractedMedicationItemResponse(BaseModel):

@@ -122,9 +122,11 @@ export interface BackendPatientUnifiedSummaryResponse {
 
 export interface BackendDocumentIngestRequest {
   document_type: BackendDocumentType;
-  document_text: string;
+  document_text?: string;
   original_filename?: string;
   document_date?: string;
+  file_base64?: string;
+  mime_type?: string;
 }
 
 export interface BackendDocumentResponse {

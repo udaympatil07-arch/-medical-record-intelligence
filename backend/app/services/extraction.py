@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+import base64
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
 import json
@@ -469,14 +470,18 @@ class LLMDocumentExtractor(DocumentExtractor):
         *,
         document_type: DocumentType,
         document_date: date | None = None,
+        file_base64: str | None = None,
+        mime_type: str | None = None,
     ) -> DocumentExtractionPayload:
-        if not isinstance(document_text, str) or not document_text.strip():
-            raise DocumentExtractionError("Document text cannot be empty.")
+        has_text = isinstance(document_text, str) and bool(document_text.strip())
+        has_file = isinstance(file_base64, str) and bool(file_base64.strip())
+        if not has_text and not has_file:
+            raise DocumentExtractionError("Document text or binary file payload cannot be empty.")
 
         schema = DocumentExtractionPayload.model_json_schema()
         system_prompt = (
             "You are a clinical information extraction assistant. Extract only explicitly "
-            "stated medications, lab results, diagnoses, and allergies from the provided text. "
+            "stated medications, lab results, diagnoses, and allergies from the provided document. "
             "Never invent missing values or guess uncertain terms; reflect uncertainty with a "
             "lower confidence score (0.0-1.0). Include the exact verbatim source_excerpt for "
             "every extracted item. Return strictly valid JSON matching the schema."
@@ -484,18 +489,32 @@ class LLMDocumentExtractor(DocumentExtractor):
         user_prompt = (
             f"Document type: {document_type.value}\n"
             f"Document date: {document_date.isoformat() if document_date else 'unknown'}\n\n"
-            f"Document text:\n{document_text}"
+            + (f"Document text:\n{document_text}" if has_text else "Extract all clinical items visible in the attached image or PDF.")
         )
 
         try:
             if self.provider == "openai":
-                raw_json = self._call_openai(system_prompt, user_prompt, schema)
+                raw_json = self._call_openai(
+                    system_prompt,
+                    user_prompt,
+                    schema,
+                    file_base64=file_base64 if has_file else None,
+                    mime_type=mime_type,
+                )
             elif self.provider == "gemini":
-                raw_json = self._call_gemini(system_prompt, user_prompt, schema)
+                raw_json = self._call_gemini(
+                    system_prompt,
+                    user_prompt,
+                    schema,
+                    file_base64=file_base64 if has_file else None,
+                    mime_type=mime_type,
+                )
             else:
                 raise DocumentExtractionError(f"Unsupported LLM provider '{self.provider}'.")
             return DocumentExtractionPayload.model_validate_json(raw_json)
         except (httpx.TimeoutException, httpx.ConnectError) as exc:
+            if not has_text:
+                raise DocumentExtractionError(f"LLM binary file extraction timed out: {exc}") from exc
             logger.warning(
                 "LLM extraction timed out or failed to connect (%s); falling back to rule extractor.",
                 exc,
@@ -507,7 +526,7 @@ class LLMDocumentExtractor(DocumentExtractor):
                 reason=type(exc).__name__,
             )
         except httpx.HTTPStatusError as exc:
-            if exc.response.status_code in {429, 500, 502, 503, 504}:
+            if exc.response.status_code in {429, 500, 502, 503, 504} and has_text:
                 logger.warning(
                     "LLM extraction received transient HTTP %s; falling back to rule extractor.",
                     exc.response.status_code,
@@ -549,14 +568,24 @@ class LLMDocumentExtractor(DocumentExtractor):
         system_prompt: str,
         user_prompt: str,
         schema: dict[str, Any],
+        *,
+        file_base64: str | None = None,
+        mime_type: str | None = None,
     ) -> str:
         url = f"{self.base_url or 'https://api.openai.com/v1'}/chat/completions"
+        if file_base64 and mime_type and mime_type.startswith("image/"):
+            user_content: Any = [
+                {"type": "text", "text": user_prompt},
+                {"type": "image_url", "image_url": {"url": f"data:{mime_type};base64,{file_base64}"}},
+            ]
+        else:
+            user_content = user_prompt
         payload = {
             "model": self.model,
             "temperature": 0.0,
             "messages": [
                 {"role": "system", "content": system_prompt},
-                {"role": "user", "content": user_prompt},
+                {"role": "user", "content": user_content},
             ],
             "response_format": {
                 "type": "json_schema",
@@ -579,12 +608,18 @@ class LLMDocumentExtractor(DocumentExtractor):
         system_prompt: str,
         user_prompt: str,
         schema: dict[str, Any],
+        *,
+        file_base64: str | None = None,
+        mime_type: str | None = None,
     ) -> str:
         base = self.base_url or "https://generativelanguage.googleapis.com/v1beta"
         url = f"{base}/models/{self.model}:generateContent"
+        parts: list[dict[str, Any]] = [{"text": user_prompt}]
+        if file_base64 and mime_type:
+            parts.append({"inlineData": {"mimeType": mime_type, "data": file_base64}})
         payload = {
             "systemInstruction": {"parts": [{"text": system_prompt}]},
-            "contents": [{"role": "user", "parts": [{"text": user_prompt}]}],
+            "contents": [{"role": "user", "parts": parts}],
             "generationConfig": {
                 "temperature": 0.0,
                 "responseMimeType": "application/json",
@@ -644,14 +679,27 @@ def ingest_document(
     *,
     patient_id: str,
     document_type: DocumentType,
-    document_text: str,
+    document_text: str = "",
     original_filename: str | None = None,
     document_date: date | None = None,
+    file_base64: str | None = None,
+    mime_type: str | None = None,
     extractor: DocumentExtractor | None = None,
 ) -> IngestDocumentResult:
-    """Ingest raw medical document text, extract records, normalize, and run conflict detection."""
-    if not isinstance(document_text, str) or not document_text.strip():
-        raise DocumentExtractionError("Document text cannot be empty.")
+    """Ingest raw document text or base64 image/PDF, extract records, normalize, and detect conflicts."""
+    resolved_text = document_text if isinstance(document_text, str) else ""
+    resolved_b64 = file_base64.strip() if isinstance(file_base64, str) and file_base64.strip() else None
+    resolved_mime = mime_type.strip().lower() if isinstance(mime_type, str) and mime_type.strip() else None
+
+    if resolved_b64 and not resolved_text.strip() and resolved_mime == "text/plain":
+        try:
+            resolved_text = base64.b64decode(resolved_b64).decode("utf-8", errors="replace")
+            resolved_b64 = None
+        except Exception as exc:
+            raise DocumentExtractionError(f"Invalid base64 text payload: {exc}") from exc
+
+    if not resolved_text.strip() and not resolved_b64:
+        raise DocumentExtractionError("Document text or binary file payload cannot be empty.")
 
     effective_date = document_date or datetime.now(timezone.utc).date()
     doc_id = f"DOC-ING-{uuid4().hex[:10].upper()}"
@@ -684,11 +732,33 @@ def ingest_document(
 
     active_extractor = extractor or get_document_extractor()
     try:
-        extracted = active_extractor.extract(
-            document_text,
-            document_type=document_type,
-            document_date=effective_date,
-        )
+        if resolved_b64:
+            if not isinstance(active_extractor, LLMDocumentExtractor):
+                raise DocumentExtractionError(
+                    "Image/PDF binary extraction requires an active multimodal LLM provider "
+                    "(configure LLM_PROVIDER=gemini or openai with LLM_API_KEY in backend/.env), "
+                    "or paste extracted clinical text."
+                )
+            inferred_mime = resolved_mime or (
+                "application/pdf"
+                if filename.lower().endswith(".pdf")
+                else "image/jpeg"
+                if filename.lower().endswith((".jpg", ".jpeg"))
+                else "image/png"
+            )
+            extracted = active_extractor.extract(
+                resolved_text,
+                document_type=document_type,
+                document_date=effective_date,
+                file_base64=resolved_b64,
+                mime_type=inferred_mime,
+            )
+        else:
+            extracted = active_extractor.extract(
+                resolved_text,
+                document_type=document_type,
+                document_date=effective_date,
+            )
 
         med_items: list[ExtractedRecordItem] = []
         for med_in in extracted.medications:

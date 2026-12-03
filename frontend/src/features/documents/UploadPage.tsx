@@ -31,6 +31,54 @@ interface QueuedFileItem {
 
 const ALLOWED_EXT = ['.pdf', '.png', '.jpg', '.jpeg', '.txt'];
 
+function inferMimeType(file: File): string {
+  if (file.type) return file.type;
+  const lower = file.name.toLowerCase();
+  if (lower.endsWith('.png')) return 'image/png';
+  if (lower.endsWith('.jpg') || lower.endsWith('.jpeg')) return 'image/jpeg';
+  if (lower.endsWith('.pdf')) return 'application/pdf';
+  return 'text/plain';
+}
+
+function readFileAsBase64(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = typeof reader.result === 'string' ? reader.result : '';
+      const commaIdx = result.indexOf(',');
+      resolve(commaIdx >= 0 ? result.slice(commaIdx + 1) : result);
+    };
+    reader.onerror = () => reject(new Error(`Failed to read "${file.name}"`));
+    reader.readAsDataURL(file);
+  });
+}
+
+async function readUploadFilePayload(file: File): Promise<{
+  name: string;
+  sizeBytes: number;
+  textContent?: string;
+  fileBase64?: string;
+  mimeType?: string;
+}> {
+  const lower = file.name.toLowerCase();
+  const mimeType = inferMimeType(file);
+  if (lower.endsWith('.txt') || mimeType === 'text/plain') {
+    return {
+      name: file.name,
+      sizeBytes: file.size,
+      textContent: await file.text(),
+      mimeType: 'text/plain',
+    };
+  }
+  const fileBase64 = await readFileAsBase64(file);
+  return {
+    name: file.name,
+    sizeBytes: file.size,
+    fileBase64,
+    mimeType,
+  };
+}
+
 export function UploadPage({
   onNavigate,
   onOpenAddPatient,
@@ -80,7 +128,13 @@ export function UploadPage({
   const targetPatientId = activePatientId || snapshot.patients[0]?.id || '';
 
   const enqueueFiles = (
-    files: { name: string; sizeBytes: number; textContent?: string }[]
+    files: {
+      name: string;
+      sizeBytes: number;
+      textContent?: string;
+      fileBase64?: string;
+      mimeType?: string;
+    }[]
   ) => {
     setValidationError(null);
     if (!targetPatientId) {
@@ -88,7 +142,11 @@ export function UploadPage({
       return;
     }
 
-    const validItems: (QueuedFileItem & { textContent?: string })[] = [];
+    const validItems: (QueuedFileItem & {
+      textContent?: string;
+      fileBase64?: string;
+      mimeType?: string;
+    })[] = [];
 
     for (const f of files) {
       const lower = f.name.toLowerCase();
@@ -102,9 +160,10 @@ export function UploadPage({
         continue;
       }
       const payloadText = f.textContent?.trim() || sampleText.trim();
-      if (!payloadText) {
+      const hasBinaryFile = Boolean(f.fileBase64?.trim());
+      if (!payloadText && !hasBinaryFile) {
         setValidationError(
-          `Provide clinical text in the text box below (or upload a .txt file) for "${f.name}".`
+          `Provide clinical text in the text box below (or upload a .txt/.png/.jpg/.pdf file) for "${f.name}".`
         );
         continue;
       }
@@ -115,7 +174,9 @@ export function UploadPage({
         status: 'queued',
         progress: 10,
         stepText: 'Queued for FastAPI /api/v1/patients/{id}/documents ingestion',
-        textContent: payloadText,
+        textContent: payloadText || undefined,
+        fileBase64: f.fileBase64,
+        mimeType: f.mimeType,
       });
     }
 
@@ -144,6 +205,8 @@ export function UploadPage({
             language,
             versionStatus,
             sampleContent: item.textContent,
+            fileBase64: item.fileBase64,
+            mimeType: item.mimeType,
           });
 
           setQueue((prev) =>
@@ -204,13 +267,11 @@ export function UploadPage({
     e.preventDefault();
     setIsDragging(false);
     const dropped = Array.from(e.dataTransfer.files);
-    void Promise.all(
-      dropped.map(async (f) => ({
-        name: f.name,
-        sizeBytes: f.size,
-        textContent: f.name.toLowerCase().endsWith('.txt') ? await f.text() : undefined,
-      }))
-    ).then((list) => enqueueFiles(list));
+    void Promise.all(dropped.map((f) => readUploadFilePayload(f)))
+      .then((list) => enqueueFiles(list))
+      .catch((err) => {
+        setValidationError(err instanceof Error ? err.message : 'Unable to read dropped file.');
+      });
   };
 
   const retryQueuedItem = (item: QueuedFileItem) => {
@@ -317,12 +378,12 @@ export function UploadPage({
             </div>
 
             <Textarea
-              label="Clinical Document Text Payload"
+              label="Clinical Document Text Payload (Optional when attaching a file)"
               rows={3}
               value={sampleText}
               onChange={(e) => setSampleText(e.target.value)}
-              placeholder="Paste clinical note text (e.g., medications, labs, allergies, diagnoses) or upload a .txt file below."
-              hint="Sent to POST /api/v1/patients/{id}/documents when uploading text or non-.txt files."
+              placeholder="Paste clinical note text here (optional when uploading PNG, JPG, PDF, or TXT files below)."
+              hint="PNG, JPG, PDF, and TXT files extract directly on upload. Or paste text here and click Ingest Pasted Text."
             />
 
             {/* Drag and Drop Area */}
@@ -361,15 +422,13 @@ export function UploadPage({
                     onChange={(e) => {
                       const selected = Array.from(e.target.files ?? []);
                       e.target.value = '';
-                      void Promise.all(
-                        selected.map(async (f) => ({
-                          name: f.name,
-                          sizeBytes: f.size,
-                          textContent: f.name.toLowerCase().endsWith('.txt')
-                            ? await f.text()
-                            : undefined,
-                        }))
-                      ).then((files) => enqueueFiles(files));
+                      void Promise.all(selected.map((f) => readUploadFilePayload(f)))
+                        .then((files) => enqueueFiles(files))
+                        .catch((err) => {
+                          setValidationError(
+                            err instanceof Error ? err.message : 'Unable to read selected file.'
+                          );
+                        });
                     }}
                   />
                 </label>

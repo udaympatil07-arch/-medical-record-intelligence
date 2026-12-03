@@ -1924,9 +1924,9 @@
           },
           "document_text": {
             "type": "string",
-            "minLength": 1,
             "title": "Document Text",
-            "description": "Raw text content of the medical document."
+            "description": "Raw text content of the medical document (optional when file_base64 is provided).",
+            "default": ""
           },
           "original_filename": {
             "anyOf": [
@@ -1953,15 +1953,39 @@
             ],
             "title": "Document Date",
             "description": "Optional document date (YYYY-MM-DD) used as fallback for extracted entries."
+          },
+          "file_base64": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "File Base64",
+            "description": "Optional base64-encoded binary file content (.png, .jpg, .pdf)."
+          },
+          "mime_type": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 128
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mime Type",
+            "description": "MIME type corresponding to file_base64 (e.g., image/png, image/jpeg, application/pdf)."
           }
         },
         "type": "object",
         "required": [
-          "document_type",
-          "document_text"
+          "document_type"
         ],
         "title": "DocumentIngestRequest",
-        "description": "Request payload for ingesting raw medical document text."
+        "description": "Request payload for ingesting raw medical document text or base64 image/PDF."
       },
       "DocumentIngestResponse": {
         "properties": {

@@ -291,3 +291,86 @@ def test_llm_extractor_falls_back_on_transient_timeout(monkeypatch: pytest.Monke
     )
     assert any(m.drug_name.lower() == "ibuprofen" for m in payload.medications)
     assert any("Fell back to offline rule extractor" in note for note in payload.extraction_notes)
+
+
+def test_ingest_binary_image_base64_with_multimodal_llm(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Uploading an image (.png) via file_base64 + mime_type extracts entities without document_text."""
+    from fastapi import FastAPI
+    from app.api.routes.documents import get_extractor_dependency
+
+    valid_json = json.dumps(
+        {
+            "medications": [
+                {
+                    "drug_name": "Amoxicillin",
+                    "dose_value": 500.0,
+                    "dose_unit": "mg",
+                    "frequency": "TID",
+                    "start_date": "2026-03-01",
+                    "prescriber": "Dr. Lee",
+                    "confidence": 0.94,
+                    "source_excerpt": "Rx: Amoxicillin 500 mg TID",
+                }
+            ],
+            "labs": [],
+            "diagnoses": [],
+            "allergies": [],
+            "extraction_notes": ["Extracted from uploaded PNG screenshot"],
+        }
+    )
+
+    class _FakeGeminiResponse:
+        def raise_for_status(self) -> None:
+            return None
+
+        def json(self) -> dict:
+            return {"candidates": [{"content": {"parts": [{"text": valid_json}]}}]}
+
+    captured: list[dict] = []
+
+    class _FakeClient:
+        def __init__(self, *args, **kwargs) -> None:
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args) -> None:
+            return None
+
+        def post(self, url, json, headers):
+            captured.append(json)
+            return _FakeGeminiResponse()
+
+    monkeypatch.setattr(httpx, "Client", _FakeClient)
+    llm_ext = LLMDocumentExtractor(
+        provider="gemini",
+        api_key="test-key",
+        model="gemini-3-flash-preview",
+    )
+
+    app = client.app
+    assert isinstance(app, FastAPI)
+    app.dependency_overrides[get_extractor_dependency] = lambda: llm_ext
+    try:
+        resp = client.post(
+            "/api/v1/patients/PAT-SYNTH-001/documents",
+            json={
+                "document_type": "prescription",
+                "original_filename": "Screenshot_2026.png",
+                "file_base64": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+                "mime_type": "image/png",
+            },
+        )
+        assert resp.status_code == 201
+        body = resp.json()
+        assert body["processing_status"] == "completed"
+        assert len(body["extracted"]["medications"]) == 1
+        assert body["extracted"]["medications"][0]["medication"]["normalized_name"] == "amoxicillin"
+        parts = captured[0]["contents"][0]["parts"]
+        assert any("inlineData" in p and p["inlineData"]["mimeType"] == "image/png" for p in parts)
+    finally:
+        app.dependency_overrides.pop(get_extractor_dependency, None)

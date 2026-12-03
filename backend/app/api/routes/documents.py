@@ -70,6 +70,8 @@ def upload_patient_document(
             document_text=payload.document_text,
             original_filename=payload.original_filename,
             document_date=payload.document_date,
+            file_base64=payload.file_base64,
+            mime_type=payload.mime_type,
             extractor=extractor,
         )
     except DocumentExtractionError as exc:
