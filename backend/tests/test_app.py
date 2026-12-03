@@ -79,3 +79,18 @@ def test_default_settings_disable_demo_seeding_and_reset() -> None:
     defaults = Settings(_env_file=None)
     assert defaults.seed_synthetic_data is False
     assert defaults.allow_reset is False
+
+
+def test_vercel_env_uses_writable_tmp_sqlite_and_imports_entrypoint(
+    monkeypatch: MonkeyPatch,
+) -> None:
+    """When running on Vercel without external DATABASE_URL, default SQLite moves to /tmp."""
+    from app.core.config import Settings
+    import main as backend_entrypoint
+
+    assert backend_entrypoint.app is not None
+    monkeypatch.setenv("VERCEL", "1")
+    monkeypatch.setenv("VERCEL_URL", "meditrace-demo.vercel.app")
+    vercel_settings = Settings(_env_file=None)
+    assert vercel_settings.database_url == "sqlite:////tmp/medical_records.db"
+    assert "https://meditrace-demo.vercel.app" in vercel_settings.cors_origins

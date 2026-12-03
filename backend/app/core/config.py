@@ -1,9 +1,10 @@
 """Application configuration loaded from environment variables."""
 
 from functools import lru_cache
+import os
 from typing import Annotated
 
-from pydantic import Field, field_validator
+from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 
@@ -80,6 +81,19 @@ class Settings(BaseSettings):
         if isinstance(value, list):
             return [str(item).strip() for item in value if str(item).strip()]
         raise ValueError("CORS_ORIGINS must be a list or comma-separated string.")
+
+    @model_validator(mode="after")
+    def _configure_vercel_serverless_defaults(self) -> "Settings":
+        """Use writable /tmp SQLite storage and Vercel origin when running on Vercel."""
+        if os.environ.get("VERCEL"):
+            if self.database_url == "sqlite:///./medical_records.db":
+                self.database_url = "sqlite:////tmp/medical_records.db"
+            vercel_url = (os.environ.get("VERCEL_URL") or "").strip().rstrip("/")
+            if vercel_url:
+                origin = vercel_url if vercel_url.startswith("http") else f"https://{vercel_url}"
+                if origin not in self.cors_origins:
+                    self.cors_origins.append(origin)
+        return self
 
 
 @lru_cache
