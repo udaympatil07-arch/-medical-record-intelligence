@@ -34,6 +34,7 @@ class FalseAlarmResponse(BaseModel):
     finding_type: str
     severity: str
     explanation: str
+    reference_source: str = "internal table"
     document_ids: list[str]
 
 
@@ -78,3 +79,4 @@ class EvaluationReportResponse(BaseModel):
     false_alarms: list[FalseAlarmResponse]
     normal_variation_results: list[NormalVariationResponse]
     per_type: list[TypeMetricsResponse]
+    reference_sources: dict[str, list[str]] = {}

@@ -7,7 +7,7 @@ import pytest
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
-from app.database.models import Finding
+from app.database.models import Finding, FindingType
 from app.database.seed import seed_database
 from app.evaluation.evaluate import (
     evaluate_against_ground_truth,
@@ -37,7 +37,10 @@ def test_planted_conflicts_recall_is_100_percent(db_session: Session, tmp_path: 
         f"Recall below 100%: {report.overall_recall:.2%}; missed={report.missed}"
     )
     for tm in report.per_type:
-        assert tm.recall == 1.0
+        if tm.true_positives + tm.false_negatives > 0:
+            assert tm.recall == 1.0
+        else:
+            assert tm.false_positives == 0
 
 
 def test_normal_variation_and_baseline_patients_do_not_over_flag(
@@ -81,7 +84,8 @@ def test_evaluation_report_endpoint_returns_metrics(client: TestClient) -> None:
     assert payload["overall_recall"] == 1.0
     assert len(payload["detected"]) == 7
     assert payload["missed"] == []
-    assert len(payload["per_type"]) == 6
+    assert len(payload["per_type"]) == len(FindingType)
+    assert "reference_sources" in payload
     assert len(payload["normal_variation_results"]) == 3
     assert all(item["passed"] is True for item in payload["normal_variation_results"])
 

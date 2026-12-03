@@ -999,7 +999,8 @@
                       "finding_type": "allergy_conflict",
                       "severity": "critical",
                       "confidence": 0.96,
-                      "explanation": "Possible allergy conflict: prescribed Amoxicillin (normalized: amoxicillin) conflicts or cross-reacts with a documented severe 'Penicillin' allergy recorded on 2024-03-14. Needs clinician review.",
+                      "explanation": "Possible allergy conflict: prescribed Amoxicillin (normalized: amoxicillin) conflicts or cross-reacts with a documented severe 'Penicillin' allergy recorded on 2024-03-14. Needs clinician review. [Source: internal table]",
+                      "reference_source": "internal table",
                       "status": "needs_clinician_review",
                       "created_at": "2026-12-03T05:11:32Z",
                       "evidence": [
@@ -1227,7 +1228,8 @@
                       "finding_type": "allergy_conflict",
                       "severity": "critical",
                       "confidence": 0.96,
-                      "explanation": "Possible allergy conflict: prescribed Amoxicillin (normalized: amoxicillin) conflicts or cross-reacts with a documented severe 'Penicillin' allergy recorded on 2024-03-14. Needs clinician review.",
+                      "explanation": "Possible allergy conflict: prescribed Amoxicillin (normalized: amoxicillin) conflicts or cross-reacts with a documented severe 'Penicillin' allergy recorded on 2024-03-14. Needs clinician review. [Source: internal table]",
+                      "reference_source": "internal table",
                       "status": "needs_clinician_review",
                       "created_at": "2026-12-03T05:11:32Z",
                       "evidence": [
@@ -1407,7 +1409,8 @@
                       "finding_type": "allergy_conflict",
                       "severity": "critical",
                       "confidence": 0.96,
-                      "explanation": "Possible allergy conflict: prescribed Amoxicillin (normalized: amoxicillin) conflicts or cross-reacts with a documented severe 'Penicillin' allergy recorded on 2024-03-14. Needs clinician review.",
+                      "explanation": "Possible allergy conflict: prescribed Amoxicillin (normalized: amoxicillin) conflicts or cross-reacts with a documented severe 'Penicillin' allergy recorded on 2024-03-14. Needs clinician review. [Source: internal table]",
+                      "reference_source": "internal table",
                       "status": "needs_clinician_review",
                       "created_at": "2026-12-03T05:11:32Z",
                       "evidence": [
@@ -2020,6 +2023,17 @@
             },
             "type": "array",
             "title": "Per Type"
+          },
+          "reference_sources": {
+            "additionalProperties": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "type": "object",
+            "title": "Reference Sources",
+            "default": {}
           }
         },
         "type": "object",
@@ -2226,6 +2240,11 @@
             "type": "string",
             "title": "Explanation"
           },
+          "reference_source": {
+            "type": "string",
+            "title": "Reference Source",
+            "default": "internal table"
+          },
           "document_ids": {
             "items": {
               "type": "string"
@@ -2310,6 +2329,11 @@
             "type": "string",
             "title": "Explanation"
           },
+          "reference_source": {
+            "type": "string",
+            "title": "Reference Source",
+            "default": "internal table"
+          },
           "status": {
             "type": "string",
             "title": "Status"
@@ -2350,7 +2374,8 @@
           "contradictory_diagnosis",
           "abnormal_lab",
           "missing_info",
-          "duplicate"
+          "duplicate",
+          "unrecognised_item"
         ],
         "title": "FindingType",
         "description": "Categories of potential diagnostic conflicts or record anomalies."
@@ -3316,6 +3341,11 @@
           "explanation": {
             "type": "string",
             "title": "Explanation"
+          },
+          "reference_source": {
+            "type": "string",
+            "title": "Reference Source",
+            "default": "internal table"
           },
           "status": {
             "type": "string",

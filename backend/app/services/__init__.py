@@ -13,6 +13,7 @@ from app.services.conflict_engine import (
     detect_drug_interactions,
     detect_duplicates,
     detect_missing_info,
+    detect_unrecognised_items,
     evaluate_patient_rules,
     load_drug_interactions,
 )
@@ -133,6 +134,7 @@ __all__ = [
     "detect_drug_interactions",
     "detect_duplicates",
     "detect_missing_info",
+    "detect_unrecognised_items",
     "evaluate_patient_rules",
     "get_document_extractor",
     "get_finding_explainer",

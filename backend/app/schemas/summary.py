@@ -30,6 +30,7 @@ class SummaryFindingResponse(BaseModel):
     severity: str
     confidence: float
     explanation: str
+    reference_source: str = "internal table"
     status: str
     created_at: datetime
     evidence: list[FindingEvidenceResponse]

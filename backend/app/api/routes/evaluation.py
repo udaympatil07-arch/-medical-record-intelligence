@@ -80,6 +80,7 @@ def get_evaluation_report(
                 finding_type=item.finding_type,
                 severity=item.severity,
                 explanation=item.explanation,
+                reference_source=item.reference_source,
                 document_ids=list(item.document_ids),
             )
             for item in report.false_alarms
@@ -107,4 +108,5 @@ def get_evaluation_report(
             )
             for item in report.per_type
         ],
+        reference_sources={k: list(v) for k, v in report.reference_sources.items()},
     )

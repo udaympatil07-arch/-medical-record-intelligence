@@ -271,7 +271,8 @@ PATIENT_FINDINGS_RESPONSES: dict[int | str, dict[str, Any]] = {
                             "finding_type": "allergy_conflict",
                             "severity": "critical",
                             "confidence": 0.96,
-                            "explanation": "Possible allergy conflict: prescribed Amoxicillin (normalized: amoxicillin) conflicts or cross-reacts with a documented severe 'Penicillin' allergy recorded on 2024-03-14. Needs clinician review.",
+                            "explanation": "Possible allergy conflict: prescribed Amoxicillin (normalized: amoxicillin) conflicts or cross-reacts with a documented severe 'Penicillin' allergy recorded on 2024-03-14. Needs clinician review. [Source: internal table]",
+                            "reference_source": "internal table",
                             "status": "needs_clinician_review",
                             "created_at": "2026-12-03T05:11:32Z",
                             "evidence": [

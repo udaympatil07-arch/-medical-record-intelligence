@@ -4,8 +4,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import date
-from functools import lru_cache
-import json
 from pathlib import Path
 from typing import Any
 
@@ -32,98 +30,15 @@ from app.services.normalization import (
     normalize_lab_result,
     resolve_canonical_lab_test,
 )
-
-DEFAULT_INTERACTIONS_PATH = Path(__file__).resolve().parents[1] / "data" / "interactions.json"
-
-# Drugs requiring baseline renal function (creatinine / eGFR) before or at prescribing.
-_RENALLY_CLEARED_DRUGS: frozenset[str] = frozenset(
-    {
-        "metformin",
-        "lithium",
-        "digoxin",
-        "vancomycin",
-        "gabapentin",
-        "apixaban",
-        "rivaroxaban",
-        "dabigatran",
-        "allopurinol",
-        "methotrexate",
-        "enoxaparin",
-    }
+from app.services.reference_data import (
+    DEFAULT_DATA_DIR,
+    ReferenceDataRegistry,
+    build_reference_data_registry,
+    clean_reference_text,
+    get_reference_data,
 )
 
-# Standard fallback reference ranges expressed in each lab's canonical normalized unit.
-_STANDARD_LAB_RANGES: dict[str, tuple[float, float]] = {
-    "glucose": (3.9, 5.5),
-    "creatinine": (0.6, 1.2),
-    "hemoglobin": (12.0, 17.5),
-    "ldl_cholesterol": (0.0, 2.59),
-    "hdl_cholesterol": (1.0, 2.5),
-    "total_cholesterol": (0.0, 5.17),
-    "triglycerides": (0.0, 1.69),
-    "hba1c": (4.0, 5.6),
-    "potassium": (3.5, 5.1),
-    "sodium": (135.0, 145.0),
-    "chloride": (98.0, 107.0),
-    "bicarbonate": (22.0, 29.0),
-    "calcium": (8.5, 10.5),
-    "urea_bun": (7.0, 20.0),
-    "bilirubin": (0.1, 1.2),
-    "albumin": (3.5, 5.0),
-    "wbc": (4.0, 11.0),
-    "platelets": (150.0, 400.0),
-    "alt": (7.0, 56.0),
-    "ast": (10.0, 40.0),
-    "egfr": (60.0, 140.0),
-}
-
-# Allergy family mappings for direct & cross-reactive drug allergy detection.
-_DRUG_TO_ALLERGY_CLASSES: dict[str, frozenset[str]] = {
-    "penicillin": frozenset({"penicillin_family"}),
-    "amoxicillin": frozenset({"penicillin_family"}),
-    "ampicillin": frozenset({"penicillin_family"}),
-    "amoxicillin-clavulanate": frozenset({"penicillin_family"}),
-    "cephalexin": frozenset({"cephalosporin_family"}),
-    "ceftriaxone": frozenset({"cephalosporin_family"}),
-    "trimethoprim-sulfamethoxazole": frozenset({"sulfonamide_antibiotic"}),
-    "ibuprofen": frozenset({"nsaid_family"}),
-    "naproxen": frozenset({"nsaid_family"}),
-    "aspirin": frozenset({"nsaid_family"}),
-    "celecoxib": frozenset({"nsaid_family"}),
-    "atorvastatin": frozenset({"statin_family"}),
-    "rosuvastatin": frozenset({"statin_family"}),
-    "simvastatin": frozenset({"statin_family"}),
-    "pravastatin": frozenset({"statin_family"}),
-    "lisinopril": frozenset({"ace_inhibitor_family"}),
-    "enalapril": frozenset({"ace_inhibitor_family"}),
-}
-
-_ALLERGY_KEYWORD_TO_CLASSES: dict[str, frozenset[str]] = {
-    "penicillin": frozenset({"penicillin_family"}),
-    "penicillins": frozenset({"penicillin_family"}),
-    "amoxicillin": frozenset({"penicillin_family"}),
-    "ampicillin": frozenset({"penicillin_family"}),
-    "beta-lactam": frozenset({"penicillin_family", "cephalosporin_family"}),
-    "beta lactam": frozenset({"penicillin_family", "cephalosporin_family"}),
-    "cephalosporin": frozenset({"cephalosporin_family"}),
-    "cephalosporins": frozenset({"cephalosporin_family"}),
-    "sulfa": frozenset({"sulfonamide_antibiotic"}),
-    "sulfonamide": frozenset({"sulfonamide_antibiotic"}),
-    "sulfonamides": frozenset({"sulfonamide_antibiotic"}),
-    "sulfamethoxazole": frozenset({"sulfonamide_antibiotic"}),
-    "nsaid": frozenset({"nsaid_family"}),
-    "nsaids": frozenset({"nsaid_family"}),
-    "aspirin": frozenset({"nsaid_family"}),
-    "statin": frozenset({"statin_family"}),
-    "statins": frozenset({"statin_family"}),
-    "ace inhibitor": frozenset({"ace_inhibitor_family"}),
-    "ace inhibitors": frozenset({"ace_inhibitor_family"}),
-}
-
-_CROSS_CLASS_BETA_LACTAMS = (
-    frozenset({"penicillin_family"}),
-    frozenset({"cephalosporin_family"}),
-)
+DEFAULT_INTERACTIONS_PATH = DEFAULT_DATA_DIR / "interactions.json"
 
 _NKDA_PHRASES: frozenset[str] = frozenset(
     {
@@ -157,17 +72,19 @@ class CandidateFinding:
     explanation: str
     evidence: tuple[EvidenceSpec, ...]
     rule_key: str
+    reference_source: str = "internal table"
 
 
 @dataclass(frozen=True)
 class DrugInteractionRule:
-    """Curated drug-drug interaction entry loaded from interactions.json."""
+    """Curated drug-drug interaction entry loaded from reference data."""
 
     drug_a: str
     drug_b: str
     severity: str
     confidence: float
     explanation: str
+    source: str = "internal table"
 
 
 @dataclass(frozen=True)
@@ -204,34 +121,51 @@ class AnalyzeAllResult:
     patient_results: tuple[PatientAnalysisResult, ...]
 
 
-@lru_cache
-def load_drug_interactions(path: Path = DEFAULT_INTERACTIONS_PATH) -> dict[tuple[str, str], DrugInteractionRule]:
-    """Load and index curated drug-drug interaction pairs from JSON."""
-    raw = json.loads(path.read_text(encoding="utf-8"))
-    rules: dict[tuple[str, str], DrugInteractionRule] = {}
-    for item in raw.get("interactions", []):
-        a = item["drug_a"].strip().lower()
-        b = item["drug_b"].strip().lower()
-        pair = (min(a, b), max(a, b))
-        rules[pair] = DrugInteractionRule(
-            drug_a=a,
-            drug_b=b,
-            severity=item["severity"],
-            confidence=float(item["confidence"]),
-            explanation=str(item.get("description") or item.get("explanation") or ""),
+def load_drug_interactions(
+    path: Path = DEFAULT_INTERACTIONS_PATH,
+    *,
+    registry: ReferenceDataRegistry | None = None,
+) -> dict[tuple[str, str], DrugInteractionRule]:
+    """Load and index drug-drug interaction pairs from the active reference registry."""
+    active = registry or (
+        get_reference_data()
+        if path == DEFAULT_INTERACTIONS_PATH
+        else build_reference_data_registry(path.parent)
+    )
+    return {
+        pair: DrugInteractionRule(
+            drug_a=rec.drug_a,
+            drug_b=rec.drug_b,
+            severity=rec.severity,
+            confidence=rec.confidence,
+            explanation=rec.description,
+            source=rec.source,
         )
-    return rules
+        for pair, rec in active.interactions_by_name_pair.items()
+    }
 
 
 def _clean(text: str) -> str:
-    return " ".join(text.strip().lower().split())
+    return clean_reference_text(text)
 
 
-def _resolve_med_canonical(med: Medication) -> tuple[str | None, float]:
+def _with_source(explanation: str, source: str) -> str:
+    tag = f"[Source: {source}]"
+    if tag in explanation:
+        return explanation
+    return f"{explanation.rstrip()} {tag}"
+
+
+def _resolve_med_canonical(
+    med: Medication,
+    registry: ReferenceDataRegistry,
+) -> tuple[str | None, float]:
     """Return canonical drug name and confidence for a Medication row."""
     if med.normalized_name and med.normalized_name.strip():
-        return med.normalized_name.strip().lower(), 1.0
-    norm = normalize_drug_name(med.drug_name)
+        cleaned = med.normalized_name.strip().lower()
+        if cleaned in registry.drugs_by_canonical:
+            return cleaned, 1.0
+    norm = normalize_drug_name(med.drug_name, registry=registry)
     return norm.canonical_name, norm.confidence
 
 
@@ -276,15 +210,18 @@ def _diag_excerpt(diag: Diagnosis) -> str:
     )
 
 
-def _allergy_classes_for_substance(substance: str) -> tuple[str | None, frozenset[str]]:
+def _allergy_classes_for_substance(
+    substance: str,
+    registry: ReferenceDataRegistry,
+) -> tuple[str | None, frozenset[str]]:
     cleaned = _clean(substance)
-    norm = normalize_drug_name(substance)
+    norm = normalize_drug_name(substance, registry=registry)
     canonical = norm.canonical_name
     classes: set[str] = set()
 
-    if canonical and canonical in _DRUG_TO_ALLERGY_CLASSES:
-        classes.update(_DRUG_TO_ALLERGY_CLASSES[canonical])
-    for keyword, kw_classes in _ALLERGY_KEYWORD_TO_CLASSES.items():
+    if canonical and canonical in registry.drug_to_allergy_classes:
+        classes.update(registry.drug_to_allergy_classes[canonical])
+    for keyword, kw_classes in registry.keyword_to_allergy_classes.items():
         if keyword in cleaned:
             classes.update(kw_classes)
     return canonical or cleaned, frozenset(classes)
@@ -300,40 +237,68 @@ def _map_allergy_severity(allergy: Allergy, *, cross_class: bool = False) -> str
     return "medium"
 
 
-def detect_allergy_conflicts(data: PatientClinicalData) -> list[CandidateFinding]:
+def _resolve_allergy_source(
+    matched_classes: set[str],
+    registry: ReferenceDataRegistry,
+) -> str:
+    sources = {
+        registry.allergy_classes_by_id[cid].source
+        for cid in matched_classes
+        if cid in registry.allergy_classes_by_id
+    }
+    if sources:
+        return ", ".join(sorted(sources))
+    return ", ".join(registry.allergies_coverage.sources) or "internal table"
+
+
+def detect_allergy_conflicts(
+    data: PatientClinicalData,
+    *,
+    registry: ReferenceDataRegistry | None = None,
+) -> list[CandidateFinding]:
     """Rule 1: Flag medications that match or cross-react with a documented allergy."""
     if not data.allergies or not data.medications:
         return []
 
+    active = registry or get_reference_data()
     findings: list[CandidateFinding] = []
+
     for allergy in data.allergies:
         if _clean(allergy.substance) in _NKDA_PHRASES:
             continue
-        allergy_key, allergy_classes = _allergy_classes_for_substance(allergy.substance)
-        meds_by_drug: dict[str, list[tuple[Medication, str, bool, float]]] = {}
+        allergy_key, allergy_classes = _allergy_classes_for_substance(allergy.substance, active)
+        meds_by_drug: dict[str, list[tuple[Medication, str, bool, float, str]]] = {}
 
         for med in data.medications:
-            med_canonical, med_conf = _resolve_med_canonical(med)
+            med_canonical, med_conf = _resolve_med_canonical(med, active)
             med_key = med_canonical or _clean(med.drug_name)
-            med_classes = _DRUG_TO_ALLERGY_CLASSES.get(med_key, frozenset())
+            med_classes = frozenset(active.drug_to_allergy_classes.get(med_key, set()))
 
+            same_class = allergy_classes & med_classes
             direct_or_same_family = (
                 (allergy_key is not None and med_key == allergy_key)
-                or bool(allergy_classes & med_classes)
-            )
-            cross_class = (
-                not direct_or_same_family
-                and (
-                    (_CROSS_CLASS_BETA_LACTAMS[0].issubset(allergy_classes)
-                     and _CROSS_CLASS_BETA_LACTAMS[1].issubset(med_classes))
-                    or (_CROSS_CLASS_BETA_LACTAMS[1].issubset(allergy_classes)
-                        and _CROSS_CLASS_BETA_LACTAMS[0].issubset(med_classes))
-                )
+                or bool(same_class)
             )
 
+            cross_class = False
+            cross_conf = 0.84
+            cross_classes_used: set[str] = set(same_class)
+            if not direct_or_same_family and allergy_classes and med_classes:
+                for cls_id in allergy_classes:
+                    ac = active.allergy_classes_by_id.get(cls_id)
+                    if ac is None:
+                        continue
+                    for target in ac.cross_reactive_classes:
+                        if target.target_class in med_classes:
+                            cross_class = True
+                            cross_conf = max(cross_conf, target.confidence)
+                            cross_classes_used.add(cls_id)
+                            cross_classes_used.add(target.target_class)
+
             if direct_or_same_family or cross_class:
+                ref_source = _resolve_allergy_source(cross_classes_used, active)
                 meds_by_drug.setdefault(med_key, []).append(
-                    (med, med_key, cross_class, med_conf)
+                    (med, med_key, cross_class, med_conf, ref_source)
                 )
 
         for med_key, matched_entries in sorted(meds_by_drug.items()):
@@ -342,6 +307,7 @@ def detect_allergy_conflicts(data: PatientClinicalData) -> list[CandidateFinding
             base_conf = 0.84 if any_cross else 0.96
             confidence = round(min(base_conf, max(0.5, min_med_conf * base_conf)), 4)
             severity = _map_allergy_severity(allergy, cross_class=any_cross)
+            ref_source = ", ".join(sorted({entry[4] for entry in matched_entries}))
 
             evidence = [
                 EvidenceSpec(
@@ -351,7 +317,7 @@ def detect_allergy_conflicts(data: PatientClinicalData) -> list[CandidateFinding
                     excerpt=_allergy_excerpt(allergy),
                 )
             ]
-            for med, _, _, _ in matched_entries:
+            for med, _, _, _, _ in matched_entries:
                 evidence.append(
                     EvidenceSpec(
                         document_id=med.document_id,
@@ -363,18 +329,21 @@ def detect_allergy_conflicts(data: PatientClinicalData) -> list[CandidateFinding
 
             med_names = ", ".join(sorted({entry[0].drug_name for entry in matched_entries}))
             relation = "may cross-react with" if any_cross else "conflicts or cross-reacts with"
+            explanation = _with_source(
+                f"Possible allergy conflict: prescribed {med_names} (normalized: {med_key}) "
+                f"{relation} a documented {allergy.severity} '{allergy.substance}' allergy "
+                f"recorded on {allergy.recorded_date.isoformat()}. Needs clinician review.",
+                ref_source,
+            )
             findings.append(
                 CandidateFinding(
                     finding_type=FindingType.ALLERGY_CONFLICT,
                     severity=severity,
                     confidence=confidence,
-                    explanation=(
-                        f"Possible allergy conflict: prescribed {med_names} (normalized: {med_key}) "
-                        f"{relation} a documented {allergy.severity} '{allergy.substance}' allergy "
-                        f"recorded on {allergy.recorded_date.isoformat()}. Needs clinician review."
-                    ),
+                    explanation=explanation,
                     evidence=tuple(evidence),
                     rule_key=f"allergy:{allergy.id}:{med_key}",
+                    reference_source=ref_source,
                 )
             )
 
@@ -384,15 +353,17 @@ def detect_allergy_conflicts(data: PatientClinicalData) -> list[CandidateFinding
 def detect_drug_interactions(
     data: PatientClinicalData,
     interactions: dict[tuple[str, str], DrugInteractionRule] | None = None,
+    *,
+    registry: ReferenceDataRegistry | None = None,
 ) -> list[CandidateFinding]:
     """Rule 2: Flag curated drug-drug interaction pairs across patient medications."""
     if len(data.medications) < 2:
         return []
 
-    table = interactions if interactions is not None else load_drug_interactions()
+    active = registry or get_reference_data()
     meds_by_canonical: dict[str, list[Medication]] = {}
     for med in data.medications:
-        canonical, _ = _resolve_med_canonical(med)
+        canonical, _ = _resolve_med_canonical(med, active)
         if canonical is None:
             continue
         meds_by_canonical.setdefault(canonical, []).append(med)
@@ -401,9 +372,22 @@ def detect_drug_interactions(
     findings: list[CandidateFinding] = []
     for idx, drug_a in enumerate(canonical_names):
         for drug_b in canonical_names[idx + 1:]:
-            rule = table.get((drug_a, drug_b))
-            if rule is None:
-                continue
+            if interactions is not None:
+                rule = interactions.get((drug_a, drug_b))
+                if rule is None:
+                    continue
+                severity = rule.severity
+                confidence = rule.confidence
+                desc = rule.explanation
+                source = rule.source
+            else:
+                inter = active.find_interaction(drug_a, drug_b)
+                if inter is None:
+                    continue
+                severity = inter.severity
+                confidence = inter.confidence
+                desc = inter.description
+                source = inter.source
 
             evidence: list[EvidenceSpec] = []
             for med in meds_by_canonical[drug_a] + meds_by_canonical[drug_b]:
@@ -419,11 +403,12 @@ def detect_drug_interactions(
             findings.append(
                 CandidateFinding(
                     finding_type=FindingType.DRUG_INTERACTION,
-                    severity=rule.severity,
-                    confidence=rule.confidence,
-                    explanation=rule.explanation,
+                    severity=severity,
+                    confidence=confidence,
+                    explanation=_with_source(desc, source),
                     evidence=tuple(evidence),
                     rule_key=f"interaction:{drug_a}:{drug_b}",
+                    reference_source=source,
                 )
             )
 
@@ -477,16 +462,18 @@ def detect_contradictory_diagnoses(data: PatientClinicalData) -> list[CandidateF
             key=lambda d: (d.recorded_date, d.id),
         )
 
+        ref_source = "internal table"
         findings.append(
             CandidateFinding(
                 finding_type=FindingType.CONTRADICTORY_DIAGNOSIS,
                 severity="medium",
                 confidence=0.91,
-                explanation=(
+                explanation=_with_source(
                     f"Possible contradictory diagnosis: '{latest_update.name}' is marked "
                     f"'{latest_update.status.value}' on {latest_update.recorded_date.isoformat()} "
                     f"but remains listed as 'active' in an earlier record "
-                    f"({earliest_active.recorded_date.isoformat()}). Needs clinician review."
+                    f"({earliest_active.recorded_date.isoformat()}). Needs clinician review.",
+                    ref_source,
                 ),
                 evidence=tuple(
                     EvidenceSpec(
@@ -498,17 +485,21 @@ def detect_contradictory_diagnoses(data: PatientClinicalData) -> list[CandidateF
                     for d in ordered_involved
                 ),
                 rule_key=f"contradictory_diag:{diag_key}",
+                reference_source=ref_source,
             )
         )
 
     return findings
 
 
-def _get_comparable_lab_value(lab: LabResult) -> tuple[float, str]:
+def _get_comparable_lab_value(
+    lab: LabResult,
+    registry: ReferenceDataRegistry,
+) -> tuple[float, str]:
     """Return normalized value+unit if available, otherwise compute or fall back to raw."""
     if lab.normalized_value is not None and lab.normalized_unit:
         return float(lab.normalized_value), lab.normalized_unit
-    norm = normalize_lab_result(lab.test_name, lab.value, lab.unit)
+    norm = normalize_lab_result(lab.test_name, lab.value, lab.unit, registry=registry)
     if norm.matched and norm.normalized_value is not None and norm.normalized_unit:
         return float(norm.normalized_value), norm.normalized_unit
     return float(lab.value), lab.unit
@@ -519,25 +510,27 @@ def _lab_out_of_range_deviation(
     canonical_test: str | None,
     comp_val: float,
     comp_unit: str,
-) -> tuple[bool, float, str | None]:
-    """Evaluate if a lab is out of range and return (is_abnormal, relative_deviation, direction)."""
+    registry: ReferenceDataRegistry,
+) -> tuple[bool, float, str | None, str]:
+    """Evaluate if a lab is out of range and return (is_abnormal, rel_dev, direction, source)."""
     low = lab.reference_low
     high = lab.reference_high
     val = float(lab.value)
+    lab_spec = registry.labs_by_canonical.get(canonical_test) if canonical_test else None
+    source = lab_spec.source if lab_spec is not None else "internal table"
 
-    if low is None and high is None and canonical_test in _STANDARD_LAB_RANGES:
-        std_low, std_high = _STANDARD_LAB_RANGES[canonical_test]
-        # Only apply standard reference bounds when comparable value is in standard unit.
-        if comp_unit:
-            low, high, val = std_low, std_high, comp_val
+    if low is None and high is None and lab_spec is not None:
+        if lab_spec.normal_low is not None or lab_spec.normal_high is not None:
+            if comp_unit == lab_spec.standard_unit:
+                low, high, val = lab_spec.normal_low, lab_spec.normal_high, comp_val
 
     if high is not None and val > high:
         rel = (val - high) / high if high > 0 else 1.0
-        return True, rel, "high"
+        return True, rel, "high", source
     if low is not None and val < low:
         rel = (low - val) / low if low > 0 else 1.0
-        return True, rel, "low"
-    return False, 0.0, None
+        return True, rel, "low", source
+    return False, 0.0, None, source
 
 
 def _is_mild_clinically_explained_lab(
@@ -560,38 +553,43 @@ def _is_mild_clinically_explained_lab(
     return False
 
 
-def detect_abnormal_labs(data: PatientClinicalData) -> list[CandidateFinding]:
+def detect_abnormal_labs(
+    data: PatientClinicalData,
+    *,
+    registry: ReferenceDataRegistry | None = None,
+) -> list[CandidateFinding]:
     """Rule 4: Flag clinically significant abnormal recent labs and sharp changes vs baseline."""
     if not data.lab_results:
         return []
 
+    active = registry or get_reference_data()
     grouped: dict[str, list[LabResult]] = {}
     for lab in data.lab_results:
-        canonical_test = resolve_canonical_lab_test(lab.test_name)
+        canonical_test = resolve_canonical_lab_test(lab.test_name, registry=active)
         key = canonical_test or _clean(lab.test_name)
         grouped.setdefault(key, []).append(lab)
 
     findings: list[CandidateFinding] = []
     for test_key, labs in sorted(grouped.items()):
         ordered = sorted(labs, key=lambda l: (l.result_date, l.id))
-        canonical_test = resolve_canonical_lab_test(ordered[0].test_name)
+        canonical_test = resolve_canonical_lab_test(ordered[0].test_name, registry=active)
 
-        evaluated: list[tuple[LabResult, float, str, bool, float, str | None]] = []
+        evaluated: list[tuple[LabResult, float, str, bool, float, str | None, str]] = []
         for lab in ordered:
-            comp_val, comp_unit = _get_comparable_lab_value(lab)
-            is_abn, rel_dev, direction = _lab_out_of_range_deviation(
-                lab, canonical_test, comp_val, comp_unit
+            comp_val, comp_unit = _get_comparable_lab_value(lab, active)
+            is_abn, rel_dev, direction, src = _lab_out_of_range_deviation(
+                lab, canonical_test, comp_val, comp_unit, active
             )
-            evaluated.append((lab, comp_val, comp_unit, is_abn, rel_dev, direction))
+            evaluated.append((lab, comp_val, comp_unit, is_abn, rel_dev, direction, src))
 
-        latest_lab, latest_comp, latest_unit, latest_abn, latest_dev, direction = evaluated[-1]
+        latest_lab, latest_comp, latest_unit, latest_abn, latest_dev, direction, ref_source = evaluated[-1]
         if not latest_abn:
             continue
 
         prior = evaluated[:-1]
         max_pct_change = 0.0
         crossed_from_normal = False
-        for _, prior_comp, prior_unit, prior_abn, _, _ in prior:
+        for _, prior_comp, prior_unit, prior_abn, _, _, _ in prior:
             if prior_unit == latest_unit and prior_comp > 0:
                 pct_change = abs(latest_comp - prior_comp) / prior_comp
                 max_pct_change = max(max_pct_change, pct_change)
@@ -607,7 +605,6 @@ def detect_abnormal_labs(data: PatientClinicalData) -> list[CandidateFinding]:
         ):
             continue
 
-        # Require either meaningful out-of-range deviation (>10%) or a significant trend shift.
         if latest_dev <= 0.10 and not has_significant_jump and not (crossed_from_normal and max_pct_change >= 0.10):
             continue
 
@@ -628,21 +625,21 @@ def detect_abnormal_labs(data: PatientClinicalData) -> list[CandidateFinding]:
         trend_note = ""
         if prior and has_significant_jump:
             prior_summary = ", ".join(
-                f"{p_val:g} {p_unit}" for _, p_val, p_unit, _, _, _ in prior
+                f"{p_val:g} {p_unit}" for _, p_val, p_unit, _, _, _, _ in prior
             )
             trend_note = f" and shows a significant change from prior value(s) ({prior_summary})"
 
-        evidence_labs = ordered
         findings.append(
             CandidateFinding(
                 finding_type=FindingType.ABNORMAL_LAB,
                 severity=severity,
                 confidence=confidence,
-                explanation=(
+                explanation=_with_source(
                     f"Possible abnormal lab result: most recent {latest_lab.test_name} of "
                     f"{latest_lab.value:g} {latest_lab.unit} (normalized: {latest_comp:g} {latest_unit}) "
                     f"on {latest_lab.result_date.isoformat()} is {direction} relative to reference bounds"
-                    f"{mixed_units_note}{trend_note}. Needs clinician review."
+                    f"{mixed_units_note}{trend_note}. Needs clinician review.",
+                    ref_source,
                 ),
                 evidence=tuple(
                     EvidenceSpec(
@@ -651,17 +648,23 @@ def detect_abnormal_labs(data: PatientClinicalData) -> list[CandidateFinding]:
                         record_id=lab.id,
                         excerpt=_lab_excerpt(lab),
                     )
-                    for lab in evidence_labs
+                    for lab in ordered
                 ),
                 rule_key=f"abnormal_lab:{test_key}",
+                reference_source=ref_source,
             )
         )
 
     return findings
 
 
-def detect_missing_info(data: PatientClinicalData) -> list[CandidateFinding]:
+def detect_missing_info(
+    data: PatientClinicalData,
+    *,
+    registry: ReferenceDataRegistry | None = None,
+) -> list[CandidateFinding]:
     """Rule 5: Flag absent required prescription fields or clinical safety context."""
+    active = registry or get_reference_data()
     findings: list[CandidateFinding] = []
 
     # 5a. Incomplete medication order fields
@@ -677,15 +680,17 @@ def detect_missing_info(data: PatientClinicalData) -> list[CandidateFinding]:
             missing_fields.append("prescriber")
 
         if missing_fields:
+            ref_source = "internal table"
             findings.append(
                 CandidateFinding(
                     finding_type=FindingType.MISSING_INFO,
                     severity="medium",
                     confidence=0.98,
-                    explanation=(
+                    explanation=_with_source(
                         f"Possible missing information: medication '{med.drug_name}' is missing "
                         f"required prescription fields ({', '.join(missing_fields)}). "
-                        f"Needs clinician review."
+                        f"Needs clinician review.",
+                        ref_source,
                     ),
                     evidence=(
                         EvidenceSpec(
@@ -696,6 +701,7 @@ def detect_missing_info(data: PatientClinicalData) -> list[CandidateFinding]:
                         ),
                     ),
                     rule_key=f"missing_med_fields:{med.id}",
+                    reference_source=ref_source,
                 )
             )
 
@@ -703,12 +709,12 @@ def detect_missing_info(data: PatientClinicalData) -> list[CandidateFinding]:
     renal_labs = [
         lab
         for lab in data.lab_results
-        if resolve_canonical_lab_test(lab.test_name) in {"creatinine", "egfr"}
+        if resolve_canonical_lab_test(lab.test_name, registry=active) in {"creatinine", "egfr"}
     ]
     renal_meds_missing_labs: dict[str, list[Medication]] = {}
     for med in data.medications:
-        canonical, _ = _resolve_med_canonical(med)
-        if canonical not in _RENALLY_CLEARED_DRUGS:
+        canonical, _ = _resolve_med_canonical(med, active)
+        if canonical not in active.renally_cleared_drugs:
             continue
         has_prior_renal = any(
             med.start_date is None or lab.result_date <= med.start_date
@@ -719,15 +725,18 @@ def detect_missing_info(data: PatientClinicalData) -> list[CandidateFinding]:
 
     for canonical, meds in sorted(renal_meds_missing_labs.items()):
         ordered_meds = sorted(meds, key=lambda m: m.id)
+        drug_rec = active.drugs_by_canonical.get(canonical)
+        ref_source = drug_rec.source if drug_rec is not None else "internal table"
         findings.append(
             CandidateFinding(
                 finding_type=FindingType.MISSING_INFO,
                 severity="medium",
                 confidence=0.90,
-                explanation=(
+                explanation=_with_source(
                     f"Possible missing information: '{canonical}' is renally cleared or requires "
                     f"renal assessment, but no baseline creatinine or eGFR lab was found prior to "
-                    f"prescribing. Needs clinician review."
+                    f"prescribing. Needs clinician review.",
+                    ref_source,
                 ),
                 evidence=tuple(
                     EvidenceSpec(
@@ -739,21 +748,24 @@ def detect_missing_info(data: PatientClinicalData) -> list[CandidateFinding]:
                     for m in ordered_meds
                 ),
                 rule_key=f"missing_renal:{canonical}",
+                reference_source=ref_source,
             )
         )
 
     # 5c. No allergy record documented at all when patient has prescribed medications
     if data.medications and not data.allergies:
         ordered_meds = sorted(data.medications, key=lambda m: m.id)
+        ref_source = "internal table"
         findings.append(
             CandidateFinding(
                 finding_type=FindingType.MISSING_INFO,
                 severity="low",
                 confidence=0.88,
-                explanation=(
+                explanation=_with_source(
                     "Possible missing information: patient has active medication records but no "
                     "documented allergy history (or NKDA status) across available documents. "
-                    "Needs clinician review."
+                    "Needs clinician review.",
+                    ref_source,
                 ),
                 evidence=tuple(
                     EvidenceSpec(
@@ -765,6 +777,7 @@ def detect_missing_info(data: PatientClinicalData) -> list[CandidateFinding]:
                     for m in ordered_meds
                 ),
                 rule_key="missing_allergy_record",
+                reference_source=ref_source,
             )
         )
 
@@ -791,14 +804,19 @@ def _is_sequential_dose_titration(meds: list[Medication]) -> bool:
     return min_gap_days > 30
 
 
-def detect_duplicates(data: PatientClinicalData) -> list[CandidateFinding]:
+def detect_duplicates(
+    data: PatientClinicalData,
+    *,
+    registry: ReferenceDataRegistry | None = None,
+) -> list[CandidateFinding]:
     """Rule 6: Merge repeated clinical records across multiple documents into single findings."""
+    active = registry or get_reference_data()
     findings: list[CandidateFinding] = []
 
     # Medication duplicates across distinct documents (e.g. brand vs generic)
     med_groups: dict[str, list[Medication]] = {}
     for med in data.medications:
-        canonical, _ = _resolve_med_canonical(med)
+        canonical, _ = _resolve_med_canonical(med, active)
         key = canonical or _clean(med.drug_name)
         med_groups.setdefault(key, []).append(med)
 
@@ -808,15 +826,18 @@ def detect_duplicates(data: PatientClinicalData) -> list[CandidateFinding]:
             continue
         ordered = sorted(meds, key=lambda m: (m.start_date or date.min, m.id))
         raw_names = sorted({m.drug_name for m in ordered})
+        drug_rec = active.drugs_by_canonical.get(drug_key)
+        ref_source = drug_rec.source if drug_rec is not None else "internal table"
         findings.append(
             CandidateFinding(
                 finding_type=FindingType.DUPLICATE,
                 severity="high",
                 confidence=0.96,
-                explanation=(
+                explanation=_with_source(
                     f"Possible duplicate medication across {len(distinct_docs)} documents: "
                     f"{', '.join(raw_names)} (normalized: {drug_key}). Merged {len(ordered)} "
-                    f"occurrences for clinician review."
+                    f"occurrences for clinician review.",
+                    ref_source,
                 ),
                 evidence=tuple(
                     EvidenceSpec(
@@ -828,14 +849,15 @@ def detect_duplicates(data: PatientClinicalData) -> list[CandidateFinding]:
                     for m in ordered
                 ),
                 rule_key=f"dup_med:{drug_key}",
+                reference_source=ref_source,
             )
         )
 
     # Identical lab result repeated across distinct documents
     lab_groups: dict[tuple[str, str, float], list[LabResult]] = {}
     for lab in data.lab_results:
-        canonical_test = resolve_canonical_lab_test(lab.test_name) or _clean(lab.test_name)
-        comp_val, _ = _get_comparable_lab_value(lab)
+        canonical_test = resolve_canonical_lab_test(lab.test_name, registry=active) or _clean(lab.test_name)
+        comp_val, _ = _get_comparable_lab_value(lab, active)
         lab_groups.setdefault((canonical_test, lab.result_date.isoformat(), round(comp_val, 2)), []).append(lab)
 
     for (test_key, date_str, val_rounded), labs in sorted(lab_groups.items()):
@@ -843,15 +865,18 @@ def detect_duplicates(data: PatientClinicalData) -> list[CandidateFinding]:
         if len(distinct_docs) < 2:
             continue
         ordered = sorted(labs, key=lambda l: l.id)
+        lab_rec = active.labs_by_canonical.get(test_key)
+        ref_source = lab_rec.source if lab_rec is not None else "internal table"
         findings.append(
             CandidateFinding(
                 finding_type=FindingType.DUPLICATE,
                 severity="low",
                 confidence=0.94,
-                explanation=(
+                explanation=_with_source(
                     f"Possible duplicate lab entry across {len(distinct_docs)} documents: "
                     f"{ordered[0].test_name} ({val_rounded:g}) on {date_str}. "
-                    f"Merged {len(ordered)} occurrences for clinician review."
+                    f"Merged {len(ordered)} occurrences for clinician review.",
+                    ref_source,
                 ),
                 evidence=tuple(
                     EvidenceSpec(
@@ -863,6 +888,7 @@ def detect_duplicates(data: PatientClinicalData) -> list[CandidateFinding]:
                     for l in ordered
                 ),
                 rule_key=f"dup_lab:{test_key}:{date_str}:{val_rounded}",
+                reference_source=ref_source,
             )
         )
 
@@ -879,15 +905,17 @@ def detect_duplicates(data: PatientClinicalData) -> list[CandidateFinding]:
         if len(distinct_docs) < 2:
             continue
         ordered = sorted(diags, key=lambda d: d.id)
+        ref_source = "internal table"
         findings.append(
             CandidateFinding(
                 finding_type=FindingType.DUPLICATE,
                 severity="low",
                 confidence=0.94,
-                explanation=(
+                explanation=_with_source(
                     f"Possible duplicate diagnosis across {len(distinct_docs)} documents: "
                     f"'{ordered[0].name}' ({status_val}, {date_str}). "
-                    f"Merged {len(ordered)} occurrences for clinician review."
+                    f"Merged {len(ordered)} occurrences for clinician review.",
+                    ref_source,
                 ),
                 evidence=tuple(
                     EvidenceSpec(
@@ -899,13 +927,14 @@ def detect_duplicates(data: PatientClinicalData) -> list[CandidateFinding]:
                     for d in ordered
                 ),
                 rule_key=f"dup_diag:{diag_key}:{status_val}:{date_str}",
+                reference_source=ref_source,
             )
         )
 
     # Identical allergy substance repeated across distinct documents
     allergy_groups: dict[str, list[Allergy]] = {}
     for allergy in data.allergies:
-        substance_key, _ = _allergy_classes_for_substance(allergy.substance)
+        substance_key, _ = _allergy_classes_for_substance(allergy.substance, active)
         allergy_groups.setdefault(substance_key or _clean(allergy.substance), []).append(allergy)
 
     for substance_key, allergies in sorted(allergy_groups.items()):
@@ -913,14 +942,16 @@ def detect_duplicates(data: PatientClinicalData) -> list[CandidateFinding]:
         if len(distinct_docs) < 2:
             continue
         ordered = sorted(allergies, key=lambda a: a.id)
+        ref_source = ", ".join(active.allergies_coverage.sources) or "internal table"
         findings.append(
             CandidateFinding(
                 finding_type=FindingType.DUPLICATE,
                 severity="low",
                 confidence=0.94,
-                explanation=(
+                explanation=_with_source(
                     f"Possible duplicate allergy entry across {len(distinct_docs)} documents: "
-                    f"'{ordered[0].substance}'. Merged {len(ordered)} occurrences for clinician review."
+                    f"'{ordered[0].substance}'. Merged {len(ordered)} occurrences for clinician review.",
+                    ref_source,
                 ),
                 evidence=tuple(
                     EvidenceSpec(
@@ -932,8 +963,79 @@ def detect_duplicates(data: PatientClinicalData) -> list[CandidateFinding]:
                     for a in ordered
                 ),
                 rule_key=f"dup_allergy:{substance_key}",
+                reference_source=ref_source,
             )
         )
+
+    return findings
+
+
+def detect_unrecognised_items(
+    data: PatientClinicalData,
+    *,
+    registry: ReferenceDataRegistry | None = None,
+) -> list[CandidateFinding]:
+    """Rule 7: Flag drugs or lab tests/units absent from reference data instead of ignoring them."""
+    active = registry or get_reference_data()
+    findings: list[CandidateFinding] = []
+
+    drug_ref_source = ", ".join(active.drugs_coverage.sources) or "internal table"
+    for med in sorted(data.medications, key=lambda m: m.id):
+        norm = normalize_drug_name(med.drug_name, registry=active)
+        if not norm.matched:
+            confidence = round(min(0.35, max(0.10, norm.confidence)), 4)
+            findings.append(
+                CandidateFinding(
+                    finding_type=FindingType.UNRECOGNISED_ITEM,
+                    severity="low",
+                    confidence=confidence,
+                    explanation=_with_source(
+                        f"Drug '{med.drug_name}' is not recognised - manual review needed "
+                        f"(not found in reference drug data). Needs clinician review.",
+                        drug_ref_source,
+                    ),
+                    evidence=(
+                        EvidenceSpec(
+                            document_id=med.document_id,
+                            record_type="medication",
+                            record_id=med.id,
+                            excerpt=_med_excerpt(med),
+                        ),
+                    ),
+                    rule_key=f"unrecognised_drug:{med.id}",
+                    reference_source=drug_ref_source,
+                )
+            )
+
+    lab_ref_source = ", ".join(active.labs_coverage.sources) or "internal table"
+    for lab in sorted(data.lab_results, key=lambda l: l.id):
+        norm = normalize_lab_result(lab.test_name, lab.value, lab.unit, registry=active)
+        if not norm.matched:
+            confidence = round(min(0.35, max(0.10, norm.confidence)), 4)
+            reason = norm.reason or "not found in reference lab data"
+            src = norm.source or lab_ref_source
+            findings.append(
+                CandidateFinding(
+                    finding_type=FindingType.UNRECOGNISED_ITEM,
+                    severity="low",
+                    confidence=confidence,
+                    explanation=_with_source(
+                        f"Lab test '{lab.test_name}' ({lab.value:g} {lab.unit}) is not recognised - "
+                        f"manual review needed ({reason}). Needs clinician review.",
+                        src,
+                    ),
+                    evidence=(
+                        EvidenceSpec(
+                            document_id=lab.document_id,
+                            record_type="lab_result",
+                            record_id=lab.id,
+                            excerpt=_lab_excerpt(lab),
+                        ),
+                    ),
+                    rule_key=f"unrecognised_lab:{lab.id}",
+                    reference_source=src,
+                )
+            )
 
     return findings
 
@@ -968,17 +1070,22 @@ def _load_patient_clinical_data(db: Session, patient_id: str) -> PatientClinical
     )
 
 
-def evaluate_patient_rules(data: PatientClinicalData) -> list[CandidateFinding]:
-    """Run all six deterministic conflict-detection rules on a patient's clinical data."""
+def evaluate_patient_rules(
+    data: PatientClinicalData,
+    *,
+    registry: ReferenceDataRegistry | None = None,
+) -> list[CandidateFinding]:
+    """Run all deterministic conflict-detection rules on a patient's clinical data."""
+    active = registry or get_reference_data()
     candidates: list[CandidateFinding] = []
-    candidates.extend(detect_allergy_conflicts(data))
-    candidates.extend(detect_drug_interactions(data))
+    candidates.extend(detect_allergy_conflicts(data, registry=active))
+    candidates.extend(detect_drug_interactions(data, registry=active))
     candidates.extend(detect_contradictory_diagnoses(data))
-    candidates.extend(detect_abnormal_labs(data))
-    candidates.extend(detect_missing_info(data))
-    candidates.extend(detect_duplicates(data))
+    candidates.extend(detect_abnormal_labs(data, registry=active))
+    candidates.extend(detect_missing_info(data, registry=active))
+    candidates.extend(detect_duplicates(data, registry=active))
+    candidates.extend(detect_unrecognised_items(data, registry=active))
 
-    # Deduplicate by rule_key in case of overlapping inputs.
     deduped: dict[str, CandidateFinding] = {}
     for cand in candidates:
         deduped.setdefault(cand.rule_key, cand)
@@ -990,6 +1097,7 @@ def _finding_fingerprint(
     severity: str,
     confidence: float,
     explanation: str,
+    reference_source: str,
     evidence: list[tuple[str, str, int, str]],
 ) -> tuple[Any, ...]:
     return (
@@ -997,6 +1105,7 @@ def _finding_fingerprint(
         severity,
         round(float(confidence), 4),
         explanation,
+        reference_source,
         tuple(sorted(evidence)),
     )
 
@@ -1041,6 +1150,7 @@ def _apply_provenance_excerpts(
                 explanation=cand.explanation,
                 evidence=new_evidence,
                 rule_key=cand.rule_key,
+                reference_source=cand.reference_source,
             )
         )
     return enriched
@@ -1051,11 +1161,23 @@ def analyze_patient(
     patient_id: str,
     *,
     commit: bool = True,
+    registry: ReferenceDataRegistry | None = None,
 ) -> PatientAnalysisResult:
     """Normalize clinical records and run conflict detection idempotently for one patient."""
-    norm_summary = normalize_all_records(db, patient_id=patient_id, overwrite=True, commit=False)
+    active = registry or get_reference_data()
+    norm_summary = normalize_all_records(
+        db,
+        patient_id=patient_id,
+        overwrite=True,
+        commit=False,
+        registry=active,
+    )
     data = _load_patient_clinical_data(db, patient_id)
-    candidates = _apply_provenance_excerpts(db, patient_id, evaluate_patient_rules(data))
+    candidates = _apply_provenance_excerpts(
+        db,
+        patient_id,
+        evaluate_patient_rules(data, registry=active),
+    )
 
     existing_findings = list(
         db.scalars(
@@ -1072,6 +1194,7 @@ def analyze_patient(
             f.severity,
             f.confidence,
             f.explanation,
+            f.reference_source,
             [(ev.document_id, ev.record_type, ev.record_id, ev.excerpt) for ev in f.evidence],
         )
         for f in existing_findings
@@ -1082,6 +1205,7 @@ def analyze_patient(
             c.severity,
             c.confidence,
             c.explanation,
+            c.reference_source,
             [(ev.document_id, ev.record_type, ev.record_id, ev.excerpt) for ev in c.evidence],
         )
         for c in candidates
@@ -1106,7 +1230,6 @@ def analyze_patient(
         db.execute(delete(Finding).where(Finding.patient_id == patient_id))
         db.flush()
 
-    created_findings: list[Finding] = []
     for cand in candidates:
         finding = Finding(
             patient_id=patient_id,
@@ -1114,6 +1237,7 @@ def analyze_patient(
             severity=cand.severity,
             confidence=cand.confidence,
             explanation=cand.explanation,
+            reference_source=cand.reference_source,
             status="needs_clinician_review",
         )
         db.add(finding)
@@ -1128,7 +1252,6 @@ def analyze_patient(
                     excerpt=ev.excerpt,
                 )
             )
-        created_findings.append(finding)
 
     db.flush()
     if commit:
@@ -1152,12 +1275,18 @@ def analyze_patient(
     )
 
 
-def analyze_all_patients(db: Session, *, commit: bool = True) -> AnalyzeAllResult:
+def analyze_all_patients(
+    db: Session,
+    *,
+    commit: bool = True,
+    registry: ReferenceDataRegistry | None = None,
+) -> AnalyzeAllResult:
     """Run normalization and conflict detection idempotently across all patients."""
+    active = registry or get_reference_data()
     patient_ids = list(db.scalars(select(Patient.patient_id).order_by(Patient.id.asc())).all())
     results: list[PatientAnalysisResult] = []
     for pid in patient_ids:
-        results.append(analyze_patient(db, pid, commit=False))
+        results.append(analyze_patient(db, pid, commit=False, registry=active))
 
     if commit:
         db.commit()

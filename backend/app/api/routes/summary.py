@@ -46,6 +46,7 @@ def _serialize_summary_finding(item: SummaryFindingItem) -> SummaryFindingRespon
         severity=finding.severity,
         confidence=finding.confidence,
         explanation=finding.explanation,
+        reference_source=finding.reference_source,
         status=finding.status,
         created_at=finding.created_at,
         evidence=[FindingEvidenceResponse.model_validate(ev) for ev in finding.evidence],

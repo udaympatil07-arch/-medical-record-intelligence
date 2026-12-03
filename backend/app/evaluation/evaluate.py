@@ -19,6 +19,7 @@ from app.database.connection import SessionLocal, create_tables
 from app.database.models import Finding, FindingType
 from app.database.seed import DEFAULT_GROUND_TRUTH_PATH
 from app.services.conflict_engine import analyze_all_patients
+from app.services.reference_data import get_reference_data
 
 
 @dataclass(frozen=True)
@@ -53,6 +54,7 @@ class FalseAlarm:
     finding_type: str
     severity: str
     explanation: str
+    reference_source: str
     document_ids: tuple[str, ...]
 
 
@@ -100,6 +102,7 @@ class EvaluationReport:
     false_alarms: tuple[FalseAlarm, ...]
     normal_variation_results: tuple[NormalVariationResult, ...]
     per_type: tuple[TypeMetrics, ...]
+    reference_sources: dict[str, tuple[str, ...]] = ()  # type: ignore[assignment]
 
 
 def _safe_div(num: int, den: int) -> float:
@@ -220,6 +223,7 @@ def evaluate_against_ground_truth(
                     finding_type=finding.finding_type.value,
                     severity=finding.severity,
                     explanation=finding.explanation,
+                    reference_source=finding.reference_source,
                     document_ids=tuple(sorted({ev.document_id for ev in finding.evidence})),
                 )
             )
@@ -266,6 +270,14 @@ def evaluate_against_ground_truth(
     overall_prec = _safe_div(total_tp, total_tp + total_fp)
     overall_rec = _safe_div(total_tp, total_tp + total_fn)
 
+    coverage = get_reference_data().get_coverage()
+    ref_sources = {
+        "drugs": coverage.drugs.sources,
+        "interactions": coverage.interactions.sources,
+        "allergy_cross_reactivity": coverage.allergy_cross_reactivity.sources,
+        "labs": coverage.labs.sources,
+    }
+
     return EvaluationReport(
         evaluated_at=datetime.now(timezone.utc),
         ground_truth_path=str(ground_truth_path),
@@ -282,6 +294,7 @@ def evaluate_against_ground_truth(
         false_alarms=tuple(false_alarms),
         normal_variation_results=tuple(normal_results),
         per_type=tuple(per_type),
+        reference_sources=ref_sources,
     )
 
 
@@ -345,6 +358,14 @@ def format_evaluation_report(report: EvaluationReport) -> str:
             f"  {tm.finding_type:24s} | TP={tm.true_positives} FP={tm.false_positives} "
             f"FN={tm.false_negatives} | P={tm.precision:.2%} R={tm.recall:.2%} F1={tm.f1_score:.2%}"
         )
+
+    lines.append("")
+    lines.append("--- Reference Sources ---")
+    if not report.reference_sources:
+        lines.append("  (none)")
+    else:
+        for ds_name, srcs in report.reference_sources.items():
+            lines.append(f"  {ds_name:24s} | {', '.join(srcs)}")
 
     return "\n".join(lines)
 

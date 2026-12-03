@@ -92,6 +92,7 @@ def test_clinical_and_finding_tables_created(db_engine: Engine) -> None:
             "severity",
             "confidence",
             "explanation",
+            "reference_source",
             "status",
             "created_at",
         },

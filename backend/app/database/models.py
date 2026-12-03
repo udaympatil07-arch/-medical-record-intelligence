@@ -60,6 +60,7 @@ class FindingType(str, Enum):
     ABNORMAL_LAB = "abnormal_lab"
     MISSING_INFO = "missing_info"
     DUPLICATE = "duplicate"
+    UNRECOGNISED_ITEM = "unrecognised_item"
 
 
 class Patient(Base):
@@ -375,6 +376,10 @@ class Finding(Base):
             name="ck_findings_confidence_range",
         ),
         CheckConstraint("length(trim(explanation)) > 0", name="ck_findings_explanation_nonempty"),
+        CheckConstraint(
+            "length(trim(reference_source)) > 0",
+            name="ck_findings_reference_source_nonempty",
+        ),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
@@ -396,6 +401,11 @@ class Finding(Base):
     severity: Mapped[str] = mapped_column(String(32), nullable=False)
     confidence: Mapped[float] = mapped_column(Float, nullable=False)
     explanation: Mapped[str] = mapped_column(Text, nullable=False)
+    reference_source: Mapped[str] = mapped_column(
+        String(128),
+        default="internal table",
+        nullable=False,
+    )
     status: Mapped[str] = mapped_column(
         String(64),
         default="needs_clinician_review",

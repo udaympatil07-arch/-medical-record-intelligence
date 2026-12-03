@@ -126,13 +126,20 @@ def _record_finding(
     confidence: float,
     explanation: str,
     evidence_specs: list[tuple[str, str, int, str]],
+    reference_source: str = "internal table",
 ) -> Finding:
+    full_explanation = (
+        explanation
+        if f"[Source: {reference_source}]" in explanation
+        else f"{explanation} [Source: {reference_source}]"
+    )
     finding = Finding(
         patient_id=patient_id,
         finding_type=finding_type,
         severity=severity,
         confidence=confidence,
-        explanation=explanation,
+        explanation=full_explanation,
+        reference_source=reference_source,
         status="needs_clinician_review",
         created_at=datetime.now(timezone.utc),
     )
