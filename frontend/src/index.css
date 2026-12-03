@@ -1,0 +1,101 @@
+@import "tailwindcss";
+@import "@fontsource/ibm-plex-sans/400.css";
+@import "@fontsource/ibm-plex-sans/500.css";
+@import "@fontsource/ibm-plex-sans/600.css";
+@import "@fontsource/ibm-plex-sans/700.css";
+@import "@fontsource/ibm-plex-mono/400.css";
+@import "@fontsource/ibm-plex-mono/500.css";
+@import "@fontsource/ibm-plex-mono/600.css";
+
+@theme {
+  --font-sans: "IBM Plex Sans", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+  --color-clinical-bg: #F4F7F4;
+  --color-clinical-surface: #FFFFFF;
+  --color-clinical-forest: #142B29;
+  --color-clinical-ink: #132321;
+  --color-clinical-slate: #64736F;
+  --color-clinical-border: #D9E1DC;
+  --color-clinical-lime: #C2D94E;
+  --color-priority-high: #C62828;
+  --color-priority-high-tint: #FDECEA;
+  --color-priority-medium: #B26A00;
+  --color-priority-medium-tint: #FFF4E0;
+  --color-priority-low: #1F6FB2;
+  --color-priority-low-tint: #E7F1FA;
+  --color-status-ok: #2E7D32;
+  --color-status-ok-tint: #E8F5E9;
+  --color-evidence-highlight: #FFF0A6;
+  --color-uncertain-text: #64736F;
+  --color-uncertain-bg: #EEF2F4;
+}
+
+:root {
+  color-scheme: light;
+  --mt-bg: #F4F7F4;
+  --mt-surface: #FFFFFF;
+  --mt-forest: #142B29;
+  --mt-ink: #132321;
+  --mt-slate: #64736F;
+  --mt-border: #D9E1DC;
+  --mt-lime: #C2D94E;
+  --mt-evidence: #FFF0A6;
+}
+
+@layer base {
+  html {
+    font-family: var(--font-sans);
+    color: var(--mt-ink);
+    background-color: var(--mt-bg);
+  }
+
+  body {
+    margin: 0;
+    min-height: 100vh;
+    background-color: var(--mt-bg);
+    color: var(--mt-ink);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+
+  code, pre, .font-mono {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+      scroll-behavior: auto !important;
+    }
+  }
+}
+
+/* Signature yellow highlight strictly for selected supporting evidence */
+.evidence-mark {
+  background-color: #FFF0A6;
+  color: #132321;
+  padding: 0.0625rem 0.25rem;
+  border-radius: 0.1875rem;
+  box-shadow: inset 0 -2px 0 #D9B43A;
+  font-weight: 500;
+  transition: background-color 150ms ease;
+}
+
+/* Subtle horizontal trace connector used in evidence strips */
+.trace-connector {
+  position: relative;
+}
+.trace-connector::after {
+  content: "";
+  display: block;
+  height: 1px;
+  background-color: #C4CFC9;
+  flex: 1;
+}
