@@ -20,6 +20,7 @@ import { cn } from '@/lib/cn';
 
 interface QueuedFileItem {
   localId: string;
+  patientId: string;
   fileName: string;
   sizeLabel: string;
   status: 'queued' | 'processing' | 'completed' | 'failed';
@@ -27,6 +28,12 @@ interface QueuedFileItem {
   stepText: string;
   errorText?: string;
   createdDocId?: string;
+  documentType: ClinicalDocument['documentType'];
+  language: DocumentLanguage;
+  versionStatus: DocumentVersionStatus;
+  textContent?: string;
+  fileBase64?: string;
+  mimeType?: string;
 }
 
 const ALLOWED_EXT = ['.pdf', '.png', '.jpg', '.jpeg', '.txt'];
@@ -93,7 +100,6 @@ export function UploadPage({
     activePatientId,
     setActivePatientId,
     uploadDocument,
-    retryFailedDocument,
   } = useMediTrace();
   const { pushToast } = useToast();
 
@@ -169,11 +175,15 @@ export function UploadPage({
       }
       validItems.push({
         localId: `q-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+        patientId: targetPatientId,
         fileName: f.name,
         sizeLabel: `${Math.max(1, Math.round(f.sizeBytes / 1024))} KB`,
         status: 'queued',
         progress: 10,
         stepText: 'Queued for FastAPI /api/v1/patients/{id}/documents ingestion',
+        documentType,
+        language,
+        versionStatus,
         textContent: payloadText || undefined,
         fileBase64: f.fileBase64,
         mimeType: f.mimeType,
@@ -185,82 +195,87 @@ export function UploadPage({
 
     void (async () => {
       for (const item of validItems) {
-        setQueue((prev) =>
-          prev.map((q) =>
-            q.localId === item.localId
-              ? {
-                  ...q,
-                  status: 'processing',
-                  progress: 45,
-                  stepText: 'Extracting clinical facts & running conflict detection via FastAPI…',
-                }
-              : q
-          )
-        );
-        try {
-          const created = await uploadDocument({
-            patientId: targetPatientId,
-            fileName: item.fileName,
-            documentType,
-            language,
-            versionStatus,
-            sampleContent: item.textContent,
-            fileBase64: item.fileBase64,
-            mimeType: item.mimeType,
-          });
-
-          setQueue((prev) =>
-            prev.map((q) =>
-              q.localId === item.localId
-                ? {
-                    ...q,
-                    status: created.processingStatus === 'failed' ? 'failed' : 'completed',
-                    progress: 100,
-                    stepText:
-                      created.processingStatus === 'failed'
-                        ? 'Backend extraction reported failure'
-                        : 'Ingested, normalized & analyzed via FastAPI',
-                    errorText: created.failureReason,
-                    createdDocId: created.id,
-                  }
-                : q
-            )
-          );
-
-          pushToast({
-            tone: created.processingStatus === 'failed' ? 'error' : 'success',
-            title:
-              created.processingStatus === 'failed'
-                ? `Backend ingest failed: ${item.fileName}`
-                : `Live extraction completed: ${item.fileName}`,
-            description:
-              created.processingStatus === 'failed'
-                ? created.failureReason ?? 'Check clinical document text payload.'
-                : 'Document saved to backend database and conflict findings refreshed.',
-          });
-        } catch (err) {
-          const message = err instanceof Error ? err.message : 'Backend ingest request failed';
-          setQueue((prev) =>
-            prev.map((q) =>
-              q.localId === item.localId
-                ? {
-                    ...q,
-                    status: 'failed',
-                    progress: 100,
-                    stepText: 'FastAPI ingestion request failed',
-                    errorText: message,
-                  }
-                : q
-            )
-          );
-          pushToast({
-            tone: 'error',
-            title: `Upload failed: ${item.fileName}`,
-            description: message,
-          });
-        }
+        await processQueuedItem(item);
       }
     })();
+  };
+
+  const processQueuedItem = async (item: QueuedFileItem) => {
+    setQueue((prev) =>
+      prev.map((q) =>
+        q.localId === item.localId
+          ? {
+              ...q,
+              status: 'processing',
+              progress: 45,
+              errorText: undefined,
+              stepText: 'Extracting clinical facts & running conflict detection via FastAPI…',
+            }
+          : q
+      )
+    );
+    try {
+      const created = await uploadDocument({
+        patientId: item.patientId,
+        fileName: item.fileName,
+        documentType: item.documentType,
+        language: item.language,
+        versionStatus: item.versionStatus,
+        sampleContent: item.textContent,
+        fileBase64: item.fileBase64,
+        mimeType: item.mimeType,
+      });
+
+      setQueue((prev) =>
+        prev.map((q) =>
+          q.localId === item.localId
+            ? {
+                ...q,
+                status: created.processingStatus === 'failed' ? 'failed' : 'completed',
+                progress: 100,
+                stepText:
+                  created.processingStatus === 'failed'
+                    ? 'Backend extraction reported failure'
+                    : 'Ingested, normalized & analyzed via FastAPI',
+                errorText: created.failureReason,
+                createdDocId: created.id,
+              }
+            : q
+        )
+      );
+
+      pushToast({
+        tone: created.processingStatus === 'failed' ? 'error' : 'success',
+        title:
+          created.processingStatus === 'failed'
+            ? `Backend ingest failed: ${item.fileName}`
+            : `Live extraction completed: ${item.fileName}`,
+        description:
+          created.processingStatus === 'failed'
+            ? created.failureReason ?? 'Check clinical document payload.'
+            : 'Document saved to backend database and conflict findings refreshed.',
+      });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Backend ingest request failed';
+      setQueue((prev) =>
+        prev.map((q) =>
+          q.localId === item.localId
+            ? {
+                ...q,
+                status: 'failed',
+                progress: 100,
+                stepText: 'FastAPI ingestion request failed',
+                errorText: message,
+              }
+            : q
+        )
+      );
+      pushToast({
+        tone: 'error',
+        title: `Upload failed: ${item.fileName}`,
+        description: message,
+      });
+    }
   };
 
   const handleDrop = (e: DragEvent<HTMLDivElement>) => {
@@ -275,27 +290,7 @@ export function UploadPage({
   };
 
   const retryQueuedItem = (item: QueuedFileItem) => {
-    if (item.createdDocId) {
-      retryFailedDocument(item.createdDocId);
-    }
-    setQueue((prev) =>
-      prev.map((q) =>
-        q.localId === item.localId
-          ? {
-              ...q,
-              status: 'completed',
-              progress: 100,
-              errorText: undefined,
-              stepText: 'Recovered via simulated contrast normalization & re-indexed',
-            }
-          : q
-      )
-    );
-    pushToast({
-      tone: 'success',
-      title: 'Recovery succeeded (Simulated)',
-      description: `${item.fileName} is now completed and indexed.`,
-    });
+    void processQueuedItem(item);
   };
 
   return (
@@ -465,7 +460,7 @@ export function UploadPage({
             <CardHeader>
               <div>
                 <CardTitle>Upload &amp; Extraction Queue</CardTitle>
-                <CardDescription>Live simulated pipeline states (queued → processing → completed/failed)</CardDescription>
+                <CardDescription>Live FastAPI ingestion pipeline (queued → processing → completed/failed)</CardDescription>
               </div>
               {queue.length > 0 ? (
                 <Button
@@ -481,7 +476,7 @@ export function UploadPage({
             <CardContent className="space-y-3">
               {queue.length === 0 ? (
                 <p className="py-6 text-center text-xs text-[#64736F]">
-                  No files queued in this session yet. Drop files or click &ldquo;Run Demo Multi-Doc Batch&rdquo;.
+                  No files queued yet. Drop PNG, JPG, PDF, or TXT files above or paste clinical text.
                 </p>
               ) : (
                 queue.map((item) => (
@@ -524,8 +519,8 @@ export function UploadPage({
           <Card>
             <CardHeader>
               <div>
-                <CardTitle>Existing Corpus Failures Requiring Recovery</CardTitle>
-                <CardDescription>Documents blocked at OCR quality gate in the synthetic library</CardDescription>
+                <CardTitle>Failed Documents in Workspace</CardTitle>
+                <CardDescription>Uploaded documents whose extraction failed and need re-upload</CardDescription>
               </div>
             </CardHeader>
             <CardContent className="space-y-3">
@@ -541,16 +536,7 @@ export function UploadPage({
                     <ErrorState
                       key={doc.id}
                       title={`${doc.title} (${pt?.name ?? doc.patientId})`}
-                      description={doc.failureReason ?? 'Low OCR confidence.'}
-                      onRetry={() => {
-                        retryFailedDocument(doc.id);
-                        pushToast({
-                          tone: 'success',
-                          title: 'Document recovered (Simulated)',
-                          description: `${doc.title} processed and extracted 1 clinical fact.`,
-                        });
-                      }}
-                      retryLabel="Retry OCR Recovery"
+                      description={doc.failureReason ?? 'Extraction failed — upload a clearer file or paste clinical text.'}
                     />
                   );
                 })
@@ -559,8 +545,8 @@ export function UploadPage({
           </Card>
 
           <UncertaintyNotice
-            title="Integration Requirement"
-            description="Real PDF parsing (PyMuPDF), OCR (Tesseract), and schema-constrained LLM extraction run in teammates' Python/FastAPI pipeline. This UI demonstrates validation, state transitions, and re-evaluation hooks."
+            title="Multimodal + Local OCR Pipeline"
+            description="Uploaded PNG/JPG/PDF/TXT files run directly against FastAPI: multimodal LLM extraction runs first when configured, with automatic local Windows OCR and offline clinical parsing fallback if the LLM API times out or hits quota."
           />
         </div>
       </div>

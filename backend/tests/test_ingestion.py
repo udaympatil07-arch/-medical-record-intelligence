@@ -293,6 +293,102 @@ def test_llm_extractor_falls_back_on_transient_timeout(monkeypatch: pytest.Monke
     assert any("Fell back to offline rule extractor" in note for note in payload.extraction_notes)
 
 
+def test_mock_extractor_parses_natural_photo_ocr_lines() -> None:
+    """Natural prescription/lab phrasing extracted by photo OCR parses without colons."""
+    text = (
+        "Allergic to Penicillin\n"
+        "K/C/O Type 2 Diabetes Mellitus\n"
+        "Tab. Amoxicillin 500 mg TID\n"
+        "1. Metformin 500 mg twice daily\n"
+        "HbA1c 8.2 %\n"
+        "Serum Creatinine 1.9 mg/dL\n"
+    )
+    payload = MockDocumentExtractor().extract(
+        text,
+        document_type=DocumentType.PRESCRIPTION,
+        document_date=date(2026, 3, 5),
+    )
+    assert len(payload.allergies) == 1
+    assert payload.allergies[0].substance.lower() == "penicillin"
+    assert len(payload.diagnoses) == 1
+    assert "diabetes" in payload.diagnoses[0].name.lower()
+    assert len(payload.medications) == 2
+    assert payload.medications[0].drug_name.lower() == "amoxicillin"
+    assert payload.medications[1].drug_name.lower() == "metformin"
+    assert len(payload.labs) == 2
+    assert payload.labs[0].test_name == "HbA1c"
+    assert payload.labs[1].unit == "mg/dL"
+
+
+def test_binary_image_falls_back_to_local_ocr_on_llm_429(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """When multimodal LLM returns 429 on an uploaded image, local OCR fallback completes ingestion."""
+    from fastapi import FastAPI
+    from app.api.routes.documents import get_extractor_dependency
+    from app.services import extraction as extraction_mod
+
+    class _RateLimitedResponse:
+        status_code = 429
+
+        def raise_for_status(self) -> None:
+            raise httpx.HTTPStatusError(
+                "429 Too Many Requests",
+                request=httpx.Request("POST", "https://generativelanguage.googleapis.com/v1beta/models/gemini:generateContent"),
+                response=httpx.Response(429),
+            )
+
+    class _RateLimitedClient:
+        def __init__(self, *args, **kwargs) -> None:
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args) -> None:
+            return None
+
+        def post(self, url, json, headers):
+            return _RateLimitedResponse()
+
+    monkeypatch.setattr(httpx, "Client", _RateLimitedClient)
+    monkeypatch.setattr(
+        extraction_mod,
+        "extract_text_from_binary",
+        lambda file_b64, mime: "Allergic to Penicillin\nTab. Amoxicillin 500 mg TID\nHbA1c 8.4 %\n",
+    )
+
+    llm_ext = LLMDocumentExtractor(
+        provider="gemini",
+        api_key="test-key",
+        model="gemini-3-flash-preview",
+    )
+
+    app = client.app
+    assert isinstance(app, FastAPI)
+    app.dependency_overrides[get_extractor_dependency] = lambda: llm_ext
+    try:
+        resp = client.post(
+            "/api/v1/patients/PAT-SYNTH-001/documents",
+            json={
+                "document_type": "prescription",
+                "original_filename": "rx_photo.jpg",
+                "file_base64": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+                "mime_type": "image/jpeg",
+            },
+        )
+        assert resp.status_code == 201
+        body = resp.json()
+        assert body["processing_status"] == "completed"
+        assert len(body["extracted"]["medications"]) == 1
+        assert body["extracted"]["medications"][0]["medication"]["normalized_name"] == "amoxicillin"
+        assert len(body["extracted"]["allergies"]) == 1
+        assert any("local OCR" in note for note in body["extracted"]["extraction_notes"])
+    finally:
+        app.dependency_overrides.pop(get_extractor_dependency, None)
+
+
 def test_ingest_binary_image_base64_with_multimodal_llm(
     client: TestClient,
     monkeypatch: pytest.MonkeyPatch,

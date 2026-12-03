@@ -8,9 +8,14 @@ from dataclasses import dataclass
 from datetime import date, datetime, timezone
 import json
 import logging
+import os
 import re
+import subprocess
+import sys
+import tempfile
 from typing import Any
 from uuid import uuid4
+import zlib
 
 logger = logging.getLogger(__name__)
 
@@ -176,17 +181,164 @@ _FREQUENCY_RE = re.compile(
     re.IGNORECASE,
 )
 _MED_PREFIX_RE = re.compile(
-    r"^(?:rx|medication|med|prescribed|prescription|discharge rx|active rx)\s*:\s*(.+)$",
+    r"^(?:rx|medication|med|prescribed|prescription|discharge rx|active rx)\s*[:\-–]\s*(.+)$",
+    re.IGNORECASE,
+)
+_MED_FORM_PREFIX_RE = re.compile(
+    r"^(?:\d+[.)]\s*)?(?:tab\.?|tablet|cap\.?|capsule|inj\.?|injection|syr\.?|syrup|susp\.?|ointment|drops?)\s+(.+)$",
+    re.IGNORECASE,
+)
+_MED_NATURAL_RE = re.compile(
+    r"^(?:\d+[.)]\s*)?(?P<body>[A-Za-z][A-Za-z0-9\s\-+()]{1,50}?\b\d+(?:\.\d+)?\s*(?:mg|mcg|ug|g|mL|ml|IU|units?)\b(?![/%]).*)$",
     re.IGNORECASE,
 )
 _DIAG_PREFIX_RE = re.compile(
-    r"^(?:diagnosis|dx|assessment|problem|impression)\s*:\s*(.+)$",
+    r"^(?:diagnosis|diagnoses|dx|assessment|problem|impression|k/c/o|known case of|diagnosed with)\s*(?:[:\-–]|\s)\s*(.+)$",
     re.IGNORECASE,
 )
 _ALLERGY_PREFIX_RE = re.compile(
-    r"^(?:allergy|allergies|adverse reaction)\s*:\s*(.+)$",
+    r"^(?:allergy|allergies|adverse reaction)\s*[:\-–]\s*(.+)$",
     re.IGNORECASE,
 )
+_ALLERGY_NATURAL_RE = re.compile(
+    r"^(?:allergic to|allergy to)\s+(.+)$",
+    re.IGNORECASE,
+)
+_LAB_NATURAL_RE = re.compile(
+    r"^(?P<name>[A-Za-z][A-Za-z0-9\s\-+/]{1,40}?)\s*(?:[:=\-–]\s*|\s+)"
+    r"(?P<val>-?\d+(?:\.\d+)?)\s*"
+    r"(?P<unit>%|mmol/mol|mmol/L|umol/L|µmol/L|μmol/L|mg/dL|g/dL|g/L|mEq/L|U/L|IU/L|10\^9/L|10\^3/uL|/uL|mL/min/1\.73m2|mL/min)(?=\s|$|[),;])",
+    re.IGNORECASE,
+)
+
+
+def _mime_to_extension(mime_type: str | None) -> str:
+    lowered = (mime_type or "").split(";", 1)[0].strip().lower()
+    return {
+        "image/png": ".png",
+        "image/jpeg": ".jpg",
+        "image/jpg": ".jpg",
+        "image/bmp": ".bmp",
+        "image/tiff": ".tiff",
+        "image/webp": ".webp",
+    }.get(lowered, ".png")
+
+
+def _extract_ocr_text_from_image_bytes(image_bytes: bytes, mime_type: str | None = None) -> str:
+    """Extract readable text from an image locally using Windows built-in WinRT OCR."""
+    if not image_bytes or sys.platform != "win32":
+        return ""
+    suffix = _mime_to_extension(mime_type)
+    tmp_path: str | None = None
+    try:
+        with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as handle:
+            handle.write(image_bytes)
+            tmp_path = handle.name
+
+        escaped = tmp_path.replace("'", "''")
+        ps_script = f"""
+$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName System.Runtime.WindowsRuntime
+$asTaskGeneric = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object {{ $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1' }})[0]
+function Await($WinRtTask, $ResultType) {{
+    $asTask = $asTaskGeneric.MakeGenericMethod($ResultType)
+    $netTask = $asTask.Invoke($null, @($WinRtTask))
+    $netTask.Wait(-1) | Out-Null
+    $netTask.Result
+}}
+[Windows.Storage.StorageFile, Windows.Storage, ContentType=WindowsRuntime] | Out-Null
+[Windows.Graphics.Imaging.BitmapDecoder, Windows.Graphics, ContentType=WindowsRuntime] | Out-Null
+[Windows.Media.Ocr.OcrEngine, Windows.Foundation, ContentType=WindowsRuntime] | Out-Null
+$file = Await ([Windows.Storage.StorageFile]::GetFileFromPathAsync('{escaped}')) ([Windows.Storage.StorageFile])
+$stream = Await ($file.OpenAsync([Windows.Storage.FileAccessMode]::Read)) ([Windows.Storage.Streams.IRandomAccessStream])
+$decoder = Await ([Windows.Graphics.Imaging.BitmapDecoder]::CreateAsync($stream)) ([Windows.Graphics.Imaging.BitmapDecoder])
+$bitmap = Await ($decoder.GetSoftwareBitmapAsync()) ([Windows.Graphics.Imaging.SoftwareBitmap])
+$engine = [Windows.Media.Ocr.OcrEngine]::TryCreateFromUserProfileLanguages()
+if ($null -eq $engine) {{ exit 0 }}
+$result = Await ($engine.RecognizeAsync($bitmap)) ([Windows.Media.Ocr.OcrResult])
+foreach ($line in $result.Lines) {{
+    [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+    Write-Output $line.Text
+}}
+"""
+        proc = subprocess.run(
+            ["powershell", "-NoProfile", "-Command", ps_script],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=20,
+            check=False,
+        )
+        if proc.returncode != 0:
+            logger.warning("Local image OCR exited with %s: %s", proc.returncode, proc.stderr.strip())
+            return ""
+        return "\n".join(line.strip() for line in proc.stdout.splitlines() if line.strip())
+    except Exception as exc:
+        logger.warning("Local image OCR failed: %s", exc)
+        return ""
+    finally:
+        if tmp_path and os.path.exists(tmp_path):
+            try:
+                os.remove(tmp_path)
+            except OSError:
+                pass
+
+
+def _extract_pdf_literals(content: bytes) -> list[str]:
+    text = content.decode("latin-1", errors="ignore")
+    chunks: list[str] = []
+    for match in re.finditer(r"\(([^()\\]*(?:\\.[^()\\]*)*)\)\s*(?:Tj|'|\"|\])", text):
+        raw = match.group(1)
+        unescaped = (
+            raw.replace(r"\(", "(")
+            .replace(r"\)", ")")
+            .replace(r"\\", "\\")
+            .replace(r"\n", "\n")
+            .replace(r"\r", "\n")
+            .replace(r"\t", " ")
+        )
+        cleaned = unescaped.strip()
+        if cleaned and any(ch.isalpha() for ch in cleaned):
+            chunks.append(cleaned)
+    return chunks
+
+
+def _extract_text_from_pdf_bytes(pdf_bytes: bytes) -> str:
+    """Best-effort pure-Python text extraction from PDF content streams."""
+    if not pdf_bytes:
+        return ""
+    fragments: list[str] = []
+    for stream_match in re.finditer(rb"stream[\r\n]+(.*?)[\r\n]+endstream", pdf_bytes, re.DOTALL):
+        stream_data = stream_match.group(1)
+        candidates = [stream_data]
+        try:
+            candidates.append(zlib.decompress(stream_data))
+        except zlib.error:
+            pass
+        for cand in candidates:
+            fragments.extend(_extract_pdf_literals(cand))
+    if not fragments:
+        fragments.extend(_extract_pdf_literals(pdf_bytes))
+    return "\n".join(fragments)
+
+
+def extract_text_from_binary(file_base64: str, mime_type: str | None = None) -> str:
+    """Decode base64 image/PDF/text payload and extract readable text locally."""
+    if not file_base64 or not file_base64.strip():
+        return ""
+    try:
+        raw_bytes = base64.b64decode(file_base64.strip(), validate=False)
+    except Exception:
+        return ""
+    lowered = (mime_type or "").split(";", 1)[0].strip().lower()
+    if lowered == "text/plain":
+        return raw_bytes.decode("utf-8", errors="replace").strip()
+    if lowered == "application/pdf":
+        return _extract_text_from_pdf_bytes(raw_bytes).strip()
+    if lowered.startswith("image/") or not lowered:
+        return _extract_ocr_text_from_image_bytes(raw_bytes, mime_type=lowered or "image/png").strip()
+    return ""
 
 
 def _extract_date(line: str, fallback: date | None) -> date | None:
@@ -231,8 +383,8 @@ class MockDocumentExtractor(DocumentExtractor):
             if not line:
                 continue
 
-            # 1. Allergies (check explicit prefix or standalone NKDA)
-            allergy_match = _ALLERGY_PREFIX_RE.match(line)
+            # 1. Allergies (explicit prefix, standalone NKDA, or natural phrasing)
+            allergy_match = _ALLERGY_PREFIX_RE.match(line) or _ALLERGY_NATURAL_RE.match(line)
             if allergy_match or re.match(r"^(?:nkda|no known (?:drug )?allergies)\b", line, re.IGNORECASE):
                 body = allergy_match.group(1).strip() if allergy_match else line
                 allergy_item = self._parse_allergy_line(body, line, document_date)
@@ -240,7 +392,7 @@ class MockDocumentExtractor(DocumentExtractor):
                     allergies.append(allergy_item)
                 continue
 
-            # 2. Diagnoses
+            # 2. Diagnoses (explicit prefix or natural diagnosis cues)
             diag_match = _DIAG_PREFIX_RE.match(line)
             if diag_match:
                 diag_item = self._parse_diagnosis_line(diag_match.group(1).strip(), line, document_date)
@@ -248,20 +400,29 @@ class MockDocumentExtractor(DocumentExtractor):
                     diagnoses.append(diag_item)
                 continue
 
-            # 3. Medications
-            med_match = _MED_PREFIX_RE.match(line)
-            if med_match:
-                med_item = self._parse_medication_line(med_match.group(1).strip(), line, document_date)
-                if med_item is not None:
-                    medications.append(med_item)
-                continue
-
-            # 4. Labs (explicit prefix or `<Test>: <value> <unit>`)
-            lab_match = _LAB_VALUE_RE.match(line) or _LAB_COLON_RE.match(line)
+            # 3. Labs before unprefixed medication matching so concentration units (mg/dL, %) win cleanly
+            lab_match = _LAB_VALUE_RE.match(line) or _LAB_COLON_RE.match(line) or _LAB_NATURAL_RE.match(line)
             if lab_match:
                 lab_item = self._parse_lab_match(lab_match, line, document_date)
                 if lab_item is not None:
                     labs.append(lab_item)
+                continue
+
+            # 4. Medications (explicit prefix, dosage-form prefix like Tab./Cap., or `<Drug> <dose><unit>`)
+            med_match = (
+                _MED_PREFIX_RE.match(line)
+                or _MED_FORM_PREFIX_RE.match(line)
+                or _MED_NATURAL_RE.match(line)
+            )
+            if med_match:
+                med_body = (
+                    med_match.group("body").strip()
+                    if "body" in med_match.re.groupindex
+                    else med_match.group(1).strip()
+                )
+                med_item = self._parse_medication_line(med_body, line, document_date)
+                if med_item is not None:
+                    medications.append(med_item)
                 continue
 
         return DocumentExtractionPayload(
@@ -513,42 +674,60 @@ class LLMDocumentExtractor(DocumentExtractor):
                 raise DocumentExtractionError(f"Unsupported LLM provider '{self.provider}'.")
             return DocumentExtractionPayload.model_validate_json(raw_json)
         except (httpx.TimeoutException, httpx.ConnectError) as exc:
-            if not has_text:
+            ocr_text = (
+                extract_text_from_binary(file_base64 or "", mime_type)
+                if has_file
+                else ""
+            )
+            combined_text = "\n".join(part for part in (document_text.strip(), ocr_text.strip()) if part)
+            if not combined_text:
                 raise DocumentExtractionError(
-                    "Image/PDF extraction timed out reaching the LLM API. "
-                    "Retry, check network/timeout settings, or paste clinical text directly."
+                    "Image/PDF extraction timed out reaching the LLM API and local OCR found no readable text. "
+                    "Ensure the photo has legible text, check network/timeout settings, or paste clinical text directly."
                 ) from exc
             logger.warning(
-                "LLM extraction timed out or failed to connect (%s); falling back to rule extractor.",
+                "LLM extraction timed out or failed to connect (%s); falling back to %s.",
                 exc,
+                "local OCR + rule extractor" if ocr_text else "rule extractor",
             )
             return self._fallback_extract(
-                document_text,
+                combined_text,
                 document_type=document_type,
                 document_date=document_date,
-                reason=type(exc).__name__,
+                reason=f"{type(exc).__name__} + local OCR" if ocr_text else type(exc).__name__,
             )
         except httpx.HTTPStatusError as exc:
-            if exc.response.status_code in {429, 500, 502, 503, 504}:
-                if has_text:
+            if exc.response.status_code in {401, 403, 404, 429, 500, 502, 503, 504}:
+                ocr_text = (
+                    extract_text_from_binary(file_base64 or "", mime_type)
+                    if has_file
+                    else ""
+                )
+                combined_text = "\n".join(part for part in (document_text.strip(), ocr_text.strip()) if part)
+                if combined_text:
                     logger.warning(
-                        "LLM extraction received transient HTTP %s; falling back to rule extractor.",
+                        "LLM extraction received HTTP %s; falling back to %s.",
                         exc.response.status_code,
+                        "local OCR + rule extractor" if ocr_text else "rule extractor",
                     )
                     return self._fallback_extract(
-                        document_text,
+                        combined_text,
                         document_type=document_type,
                         document_date=document_date,
-                        reason=f"HTTP {exc.response.status_code}",
+                        reason=(
+                            f"HTTP {exc.response.status_code} + local OCR"
+                            if ocr_text
+                            else f"HTTP {exc.response.status_code}"
+                        ),
                     )
                 if exc.response.status_code == 429:
                     raise DocumentExtractionError(
-                        "Image/PDF extraction failed: LLM API quota or rate limit exceeded (HTTP 429). "
-                        "Check your Gemini/OpenAI quota & billing, or paste clinical text directly."
+                        "Image/PDF extraction failed: LLM API quota exceeded (HTTP 429) and local OCR found no readable text. "
+                        "Upload a clearer screenshot/photo, check your Gemini/OpenAI billing quota, or paste clinical text."
                     ) from exc
                 raise DocumentExtractionError(
-                    f"Image/PDF extraction failed: LLM service returned HTTP {exc.response.status_code}. "
-                    "Retry later or paste clinical text directly."
+                    f"Image/PDF extraction failed: LLM service returned HTTP {exc.response.status_code} and local OCR found no readable text. "
+                    "Upload a clearer photo or paste clinical text directly."
                 ) from exc
             raise DocumentExtractionError(f"LLM extraction failed: {exc}") from exc
         except (httpx.HTTPError, KeyError, IndexError, TypeError, ValidationError, json.JSONDecodeError) as exc:
@@ -746,12 +925,6 @@ def ingest_document(
     active_extractor = extractor or get_document_extractor()
     try:
         if resolved_b64:
-            if not isinstance(active_extractor, LLMDocumentExtractor):
-                raise DocumentExtractionError(
-                    "Image/PDF binary extraction requires an active multimodal LLM provider "
-                    "(configure LLM_PROVIDER=gemini or openai with LLM_API_KEY in backend/.env), "
-                    "or paste extracted clinical text."
-                )
             inferred_mime = resolved_mime or (
                 "application/pdf"
                 if filename.lower().endswith(".pdf")
@@ -759,13 +932,29 @@ def ingest_document(
                 if filename.lower().endswith((".jpg", ".jpeg"))
                 else "image/png"
             )
-            extracted = active_extractor.extract(
-                resolved_text,
-                document_type=document_type,
-                document_date=effective_date,
-                file_base64=resolved_b64,
-                mime_type=inferred_mime,
-            )
+            if isinstance(active_extractor, LLMDocumentExtractor):
+                extracted = active_extractor.extract(
+                    resolved_text,
+                    document_type=document_type,
+                    document_date=effective_date,
+                    file_base64=resolved_b64,
+                    mime_type=inferred_mime,
+                )
+            else:
+                ocr_text = extract_text_from_binary(resolved_b64, inferred_mime)
+                combined_text = "\n".join(
+                    part for part in (resolved_text.strip(), ocr_text.strip()) if part
+                )
+                if not combined_text:
+                    raise DocumentExtractionError(
+                        "No readable clinical text could be extracted locally from the uploaded image/PDF. "
+                        "Upload a clearer image or configure an active multimodal LLM key in backend/.env."
+                    )
+                extracted = active_extractor.extract(
+                    combined_text,
+                    document_type=document_type,
+                    document_date=effective_date,
+                )
         else:
             extracted = active_extractor.extract(
                 resolved_text,
