@@ -43,6 +43,11 @@ def test_initial_tables_created(db_engine: Engine) -> None:
         "original_filename",
         "upload_date",
         "processing_status",
+        "raw_text",
+        "text_quality",
+        "extractor_used",
+        "extraction_notes",
+        "failure_reason",
     }
 
 

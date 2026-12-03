@@ -23,6 +23,7 @@ from app.database.models import (
     MedicalDocument,
     Medication,
     Patient,
+    ProcessingStatus,
     RecordProvenance,
 )
 from app.services.normalization import (
@@ -179,6 +180,7 @@ class PatientClinicalData:
     lab_results: tuple[LabResult, ...]
     diagnoses: tuple[Diagnosis, ...]
     allergies: tuple[Allergy, ...]
+    documents: tuple[MedicalDocument, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -768,6 +770,36 @@ def detect_missing_info(data: PatientClinicalData) -> list[CandidateFinding]:
             )
         )
 
+    # 5d. Medical imaging / image uploads that contain no readable report text
+    for doc in sorted(data.documents, key=lambda d: d.id):
+        if doc.processing_status == ProcessingStatus.COMPLETED_NO_REPORT:
+            excerpt = (
+                (doc.failure_reason or "").strip()
+                or (doc.raw_text or "").strip()
+                or f"{doc.original_filename} ({doc.document_type.value}) — no readable report text"
+            )[:300]
+            findings.append(
+                CandidateFinding(
+                    finding_type=FindingType.MISSING_INFO,
+                    severity="medium",
+                    confidence=0.95,
+                    explanation=(
+                        f"Imaging study without a report - needs clinician review: "
+                        f"uploaded file '{doc.original_filename}' ({doc.document_id}) contained "
+                        f"no readable clinical report text or structured clinical items."
+                    ),
+                    evidence=(
+                        EvidenceSpec(
+                            document_id=doc.document_id,
+                            record_type="document",
+                            record_id=doc.id,
+                            excerpt=excerpt,
+                        ),
+                    ),
+                    rule_key=f"imaging_without_report:{doc.document_id}",
+                )
+            )
+
     return findings
 
 
@@ -959,12 +991,18 @@ def _load_patient_clinical_data(db: Session, patient_id: str) -> PatientClinical
             select(Allergy).where(Allergy.patient_id == patient_id).order_by(Allergy.id.asc())
         ).all()
     )
+    docs = tuple(
+        db.scalars(
+            select(MedicalDocument).where(MedicalDocument.patient_id == patient_id).order_by(MedicalDocument.id.asc())
+        ).all()
+    )
     return PatientClinicalData(
         patient_id=patient_id,
         medications=meds,
         lab_results=labs,
         diagnoses=diags,
         allergies=allergies,
+        documents=docs,
     )
 
 

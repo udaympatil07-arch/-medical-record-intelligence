@@ -10,6 +10,7 @@ import json
 import logging
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -134,6 +135,10 @@ class DocumentExtractionPayload(BaseModel):
     diagnoses: list[ExtractedDiagnosis] = Field(default_factory=list)
     allergies: list[ExtractedAllergy] = Field(default_factory=list)
     extraction_notes: list[str] = Field(default_factory=list)
+    raw_text: str | None = None
+    is_medical_imaging_without_report: bool = False
+    extractor_used: str | None = None
+    ocr_unavailable: bool = False
 
 
 class DocumentExtractor(ABC):
@@ -162,22 +167,23 @@ _DOSE_RE = re.compile(
 _PRESCRIBER_RE = re.compile(r"\b(?:by|prescribed by|provider|md)\s*:?\s*(Dr\.?\s+[A-Z][A-Za-z.\- ]+)", re.IGNORECASE)
 _DR_FALLBACK_RE = re.compile(r"\b(Dr\.?\s+[A-Z][A-Za-z.\-]+(?:\s+[A-Z][A-Za-z.\-]+)?)\b")
 _REF_RANGE_RE = re.compile(
-    r"(?:ref(?:erence)?\s*[:=]?\s*|\[)\s*(\d+(?:\.\d+)?)\s*[-–]\s*(\d+(?:\.\d+)?)\s*(?:\]|\)|[A-Za-z/%^0-9]*)",
+    r"(?:ref(?:erence)?\s*(?:range)?\s*[:=]?\s*|\[|\()\s*(\d+(?:\.\d+)?)\s*[-–]\s*(\d+(?:\.\d+)?)\s*(?:\]|\)|[A-Za-z/%^0-9]*)"
+    r"|(?:\s(\d+(?:\.\d+)?)\s*[-–]\s*(\d+(?:\.\d+)?)\s*$)",
     re.IGNORECASE,
 )
 _LAB_VALUE_RE = re.compile(
-    r"^(?:lab|result|test)\s*:\s*(?P<name>[A-Za-z0-9\s\-+/]+?)\s*(?:[:=]\s*|\s+)"
-    r"(?P<val>-?\d+(?:\.\d+)?)\s*(?P<unit>%|mmol/mol|mmol/L|umol/L|µmol/L|μmol/L|mg/dL|g/dL|g/L|mEq/L|U/L|IU/L|10\^9/L|10\^3/uL|/uL|mL/min/1\.73m2|mL/min|[A-Za-z/%^0-9]+)",
+    r"^(?:lab|result|test)\s*:\s*(?P<name>[A-Za-z0-9\s\-+/()]+?)\s*(?:[:=]\s*|\s+)"
+    r"(?P<val>-?\d+(?:\.\d+)?)\s*(?P<unit>%|mmol/mol|mmol/L|umol/L|µmol/L|μmol/L|mg/dL|g/dL|g/L|mEq/L|uIU/mL|mIU/L|ng/mL|pg/mL|U/L|IU/L|10\^9/L|10\^3/uL|cells/uL|/cumm|/uL|fL|pg|mm/hr|mL/min/1\.73m2|mL/min|[A-Za-z/%^0-9]+)",
     re.IGNORECASE,
 )
 _LAB_COLON_RE = re.compile(
-    r"^(?P<name>[A-Za-z][A-Za-z0-9\s\-+/]{1,40}?)\s*:\s*(?P<val>-?\d+(?:\.\d+)?)\s*"
-    r"(?P<unit>%|mmol/mol|mmol/L|umol/L|µmol/L|μmol/L|mg/dL|g/dL|g/L|mEq/L|U/L|IU/L|10\^9/L|10\^3/uL|/uL|mL/min/1\.73m2|mL/min|[A-Za-z/%^0-9]+)",
+    r"^(?P<name>[A-Za-z][A-Za-z0-9\s\-+/()]{1,45}?)\s*:\s*(?P<val>-?\d+(?:\.\d+)?)\s*"
+    r"(?P<unit>%|mmol/mol|mmol/L|umol/L|µmol/L|μmol/L|mg/dL|g/dL|g/L|mEq/L|uIU/mL|mIU/L|ng/mL|pg/mL|U/L|IU/L|10\^9/L|10\^3/uL|cells/uL|/cumm|/uL|fL|pg|mm/hr|mL/min/1\.73m2|mL/min|[A-Za-z/%^0-9]+)",
     re.IGNORECASE,
 )
 _FREQUENCY_RE = re.compile(
     r"\b(once daily(?: at bedtime| before breakfast)?|twice daily|three times daily|four times daily|"
-    r"every \d+ hours(?: as needed)?|q\d+h|daily|bid|tid|qid|qd|prn|as needed|at bedtime)\b",
+    r"every \d+ hours(?: as needed)?|q\d+h|daily|bid|tid|qid|qd|od|bd|tds|hs|prn|as needed|at bedtime)\b",
     re.IGNORECASE,
 )
 _MED_PREFIX_RE = re.compile(
@@ -205,9 +211,41 @@ _ALLERGY_NATURAL_RE = re.compile(
     re.IGNORECASE,
 )
 _LAB_NATURAL_RE = re.compile(
-    r"^(?P<name>[A-Za-z][A-Za-z0-9\s\-+/]{1,40}?)\s*(?:[:=\-–]\s*|\s+)"
+    r"^(?P<name>[A-Za-z][A-Za-z0-9\s\-+/()]{1,45}?)\s*(?:[:=\-–]\s*|\s+)"
     r"(?P<val>-?\d+(?:\.\d+)?)\s*"
-    r"(?P<unit>%|mmol/mol|mmol/L|umol/L|µmol/L|μmol/L|mg/dL|g/dL|g/L|mEq/L|U/L|IU/L|10\^9/L|10\^3/uL|/uL|mL/min/1\.73m2|mL/min)(?=\s|$|[),;])",
+    r"(?P<unit>%|mmol/mol|mmol/L|umol/L|µmol/L|μmol/L|mg/dL|g/dL|g/L|mEq/L|uIU/mL|mIU/L|ng/mL|pg/mL|U/L|IU/L|10\^9/L|10\^3/uL|cells/uL|/cumm|/uL|fL|pg|mm/hr|mL/min/1\.73m2|mL/min)(?=\s|$|[),;])",
+    re.IGNORECASE,
+)
+_METADATA_FIELD_NAMES = frozenset(
+    {
+        "age",
+        "dob",
+        "date",
+        "report date",
+        "upload date",
+        "phone",
+        "fax",
+        "mrn",
+        "patient",
+        "patient id",
+        "id",
+        "sample id",
+        "page",
+        "doctor",
+        "physician",
+        "hospital",
+        "clinic",
+        "weight",
+        "height",
+    }
+)
+_LAB_VALUE_LINE_RE = re.compile(
+    r"^(?P<val>-?\d+(?:\.\d+)?)\s*"
+    r"(?P<unit>%|mmol/mol|mmol/L|umol/L|µmol/L|μmol/L|mg/dL|g/dL|g/L|mEq/L|uIU/mL|mIU/L|ng/mL|pg/mL|U/L|IU/L|10\^9/L|10\^3/uL|cells/uL|/cumm|/uL|fL|pg|mm/hr|mL/min/1\.73m2|mL/min)\b",
+    re.IGNORECASE,
+)
+_SECTION_HEADER_RE = re.compile(
+    r"^(?P<sec>medications?|prescriptions?|rx|labs?|lab results?|tests?|diagnos[ei]s|allerg(?:y|ies))\s*:\s*$",
     re.IGNORECASE,
 )
 
@@ -224,8 +262,83 @@ def _mime_to_extension(mime_type: str | None) -> str:
     }.get(lowered, ".png")
 
 
+def compute_text_quality(text: str | None) -> float:
+    """Compute a normalized readability/quality score (0.0-1.0) for extracted text."""
+    if not text or not text.strip():
+        return 0.0
+    stripped = text.strip()
+    non_ws = [ch for ch in stripped if not ch.isspace()]
+    if not non_ws:
+        return 0.0
+    alnum_count = sum(1 for ch in non_ws if ch.isalnum())
+    alnum_ratio = alnum_count / len(non_ws)
+    words = [w.strip(".,:;!?()[]{}\"'") for w in stripped.split()]
+    valid_words = [
+        w for w in words
+        if len(w) >= 2 and any(ch.isalpha() for ch in w)
+    ]
+    if not words:
+        return 0.0
+    word_ratio = len(valid_words) / len(words)
+    length_factor = min(1.0, len(valid_words) / 8.0)
+    score = (0.45 * alnum_ratio) + (0.35 * word_ratio) + (0.20 * length_factor)
+    return round(max(0.0, min(1.0, score)), 2)
+
+
+def get_available_ocr_engine(mime_type: str | None = None) -> str | None:
+    """Return the name of an available local OCR/text extractor for the MIME type, or None."""
+    lowered = (mime_type or "").split(";", 1)[0].strip().lower()
+    if lowered == "text/plain":
+        return "utf8_text"
+    if lowered == "application/pdf":
+        return "pdf_text"
+    if shutil.which("tesseract"):
+        return "tesseract"
+    if sys.platform == "win32":
+        return "windows_ocr"
+    return None
+
+
+def _extract_text_with_tesseract(image_bytes: bytes, mime_type: str | None = None) -> tuple[str, bool]:
+    """Run local Tesseract CLI/pytesseract OCR if installed; returns (text, engine_available)."""
+    tesseract_bin = shutil.which("tesseract")
+    if not tesseract_bin or not image_bytes:
+        return "", False
+    suffix = _mime_to_extension(mime_type)
+    tmp_path: str | None = None
+    try:
+        with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as handle:
+            handle.write(image_bytes)
+            tmp_path = handle.name
+        proc = subprocess.run(
+            [tesseract_bin, tmp_path, "stdout"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=20,
+            check=False,
+        )
+        if proc.returncode != 0:
+            logger.warning("Tesseract OCR exited with %s: %s", proc.returncode, proc.stderr.strip())
+            return "", True
+        return "\n".join(line.strip() for line in proc.stdout.splitlines() if line.strip()), True
+    except Exception as exc:
+        logger.warning("Tesseract OCR failed: %s", exc)
+        return "", False
+    finally:
+        if tmp_path and os.path.exists(tmp_path):
+            try:
+                os.remove(tmp_path)
+            except OSError:
+                pass
+
+
 def _extract_ocr_text_from_image_bytes(image_bytes: bytes, mime_type: str | None = None) -> str:
-    """Extract readable text from an image locally using Windows built-in WinRT OCR."""
+    """Extract readable text from an image locally using Tesseract (preferred) or Windows WinRT OCR."""
+    tess_text, tess_available = _extract_text_with_tesseract(image_bytes, mime_type=mime_type)
+    if tess_available:
+        return tess_text
     if not image_bytes or sys.platform != "win32":
         return ""
     suffix = _mime_to_extension(mime_type)
@@ -357,6 +470,35 @@ def _adjust_confidence(base: float, line: str) -> float:
     return round(base, 2)
 
 
+def _coalesce_ocr_lines(raw_lines: list[str]) -> list[str]:
+    """Merge vertically split OCR table rows (e.g. test name on line i, value+unit on line i+1)."""
+    cleaned = [ln.strip().lstrip("-*• ").strip() for ln in raw_lines]
+    merged: list[str] = []
+    i = 0
+    while i < len(cleaned):
+        cur = cleaned[i]
+        if not cur:
+            merged.append("")
+            i += 1
+            continue
+        if (
+            i + 1 < len(cleaned)
+            and cleaned[i + 1]
+            and len(cur) <= 45
+            and not cur.endswith(":")
+            and not any(ch.isdigit() for ch in cur)
+            and not _SECTION_HEADER_RE.match(cur)
+            and _LAB_VALUE_LINE_RE.match(cleaned[i + 1])
+        ):
+            combined = f"{cur}: {cleaned[i + 1]}"
+            i += 2
+            merged.append(combined)
+            continue
+        merged.append(cur)
+        i += 1
+    return merged
+
+
 class MockDocumentExtractor(DocumentExtractor):
     """Offline deterministic rule-based extractor implementing DocumentExtractor."""
 
@@ -378,9 +520,23 @@ class MockDocumentExtractor(DocumentExtractor):
             f"Extracted offline via MockDocumentExtractor for document_type={document_type.value}."
         ]
 
-        for raw_line in document_text.splitlines():
-            line = raw_line.strip().lstrip("-*• ").strip()
+        current_section: str | None = None
+        for line in _coalesce_ocr_lines(document_text.splitlines()):
             if not line:
+                current_section = None
+                continue
+
+            sec_match = _SECTION_HEADER_RE.match(line)
+            if sec_match:
+                sec = sec_match.group("sec").lower()
+                if sec.startswith(("med", "presc", "rx")):
+                    current_section = "medications"
+                elif sec.startswith(("lab", "test")):
+                    current_section = "labs"
+                elif sec.startswith("diag"):
+                    current_section = "diagnoses"
+                elif sec.startswith("allerg"):
+                    current_section = "allergies"
                 continue
 
             # 1. Allergies (explicit prefix, standalone NKDA, or natural phrasing)
@@ -425,12 +581,28 @@ class MockDocumentExtractor(DocumentExtractor):
                     medications.append(med_item)
                 continue
 
+            # 5. Section-scoped fallback items under explicit Allergies/Diagnoses/Medications headers
+            if current_section == "allergies":
+                allergy_item = self._parse_allergy_line(line, line, document_date)
+                if allergy_item is not None:
+                    allergies.append(allergy_item)
+            elif current_section == "diagnoses":
+                diag_item = self._parse_diagnosis_line(line, line, document_date)
+                if diag_item is not None:
+                    diagnoses.append(diag_item)
+            elif current_section == "medications":
+                med_item = self._parse_medication_line(line, line, document_date)
+                if med_item is not None:
+                    medications.append(med_item)
+
         return DocumentExtractionPayload(
             medications=medications,
             labs=labs,
             diagnoses=diagnoses,
             allergies=allergies,
             extraction_notes=notes,
+            raw_text=document_text,
+            extractor_used="offline_rule_parser",
         )
 
     def _parse_medication_line(
@@ -495,11 +667,19 @@ class MockDocumentExtractor(DocumentExtractor):
         document_date: date | None,
     ) -> ExtractedLabResult | None:
         test_name = match.group("name").strip(" -:")
+        if test_name.lower() in _METADATA_FIELD_NAMES:
+            return None
         val = float(match.group("val"))
         unit = match.group("unit").strip()
         ref_match = _REF_RANGE_RE.search(source_excerpt)
-        ref_low = float(ref_match.group(1)) if ref_match else None
-        ref_high = float(ref_match.group(2)) if ref_match else None
+        if ref_match:
+            low_str = ref_match.group(1) or ref_match.group(3)
+            high_str = ref_match.group(2) or ref_match.group(4)
+            ref_low = float(low_str) if low_str is not None else None
+            ref_high = float(high_str) if high_str is not None else None
+        else:
+            ref_low = None
+            ref_high = None
         result_dt = _extract_date(source_excerpt, document_date)
 
         lab_norm = normalize_lab_result(test_name, val, unit)
@@ -645,7 +825,10 @@ class LLMDocumentExtractor(DocumentExtractor):
             "stated medications, lab results, diagnoses, and allergies from the provided document. "
             "Never invent missing values or guess uncertain terms; reflect uncertainty with a "
             "lower confidence score (0.0-1.0). Include the exact verbatim source_excerpt for "
-            "every extracted item. Return strictly valid JSON matching the schema."
+            "every extracted item. If reading an image or scanned PDF, also include the full verbatim "
+            "transcribed text in raw_text, and set is_medical_imaging_without_report=true ONLY if it "
+            "is a diagnostic imaging study (X-ray, CT, MRI, ultrasound) with no readable report text. "
+            "Return strictly valid JSON matching the schema."
         )
         user_prompt = (
             f"Document type: {document_type.value}\n"
@@ -672,66 +855,105 @@ class LLMDocumentExtractor(DocumentExtractor):
                 )
             else:
                 raise DocumentExtractionError(f"Unsupported LLM provider '{self.provider}'.")
-            return DocumentExtractionPayload.model_validate_json(raw_json)
+            parsed = DocumentExtractionPayload.model_validate_json(raw_json)
+            return parsed.model_copy(
+                update={
+                    "raw_text": parsed.raw_text or (document_text if has_text else None),
+                    "extractor_used": parsed.extractor_used or f"{self.provider}:{self.model}",
+                }
+            )
         except (httpx.TimeoutException, httpx.ConnectError) as exc:
-            ocr_text = (
-                extract_text_from_binary(file_base64 or "", mime_type)
-                if has_file
-                else ""
-            )
-            combined_text = "\n".join(part for part in (document_text.strip(), ocr_text.strip()) if part)
-            if not combined_text:
-                raise DocumentExtractionError(
-                    "Image/PDF extraction timed out reaching the LLM API and local OCR found no readable text. "
-                    "Ensure the photo has legible text, check network/timeout settings, or paste clinical text directly."
-                ) from exc
-            logger.warning(
-                "LLM extraction timed out or failed to connect (%s); falling back to %s.",
-                exc,
-                "local OCR + rule extractor" if ocr_text else "rule extractor",
-            )
-            return self._fallback_extract(
-                combined_text,
+            return self._handle_llm_binary_or_text_fallback(
+                document_text=document_text,
                 document_type=document_type,
                 document_date=document_date,
-                reason=f"{type(exc).__name__} + local OCR" if ocr_text else type(exc).__name__,
+                has_file=has_file,
+                file_base64=file_base64,
+                mime_type=mime_type,
+                reason=type(exc).__name__,
+                exc=exc,
             )
         except httpx.HTTPStatusError as exc:
             if exc.response.status_code in {401, 403, 404, 429, 500, 502, 503, 504}:
-                ocr_text = (
-                    extract_text_from_binary(file_base64 or "", mime_type)
-                    if has_file
-                    else ""
+                return self._handle_llm_binary_or_text_fallback(
+                    document_text=document_text,
+                    document_type=document_type,
+                    document_date=document_date,
+                    has_file=has_file,
+                    file_base64=file_base64,
+                    mime_type=mime_type,
+                    reason=f"HTTP {exc.response.status_code}",
+                    exc=exc,
                 )
-                combined_text = "\n".join(part for part in (document_text.strip(), ocr_text.strip()) if part)
-                if combined_text:
-                    logger.warning(
-                        "LLM extraction received HTTP %s; falling back to %s.",
-                        exc.response.status_code,
-                        "local OCR + rule extractor" if ocr_text else "rule extractor",
-                    )
-                    return self._fallback_extract(
-                        combined_text,
-                        document_type=document_type,
-                        document_date=document_date,
-                        reason=(
-                            f"HTTP {exc.response.status_code} + local OCR"
-                            if ocr_text
-                            else f"HTTP {exc.response.status_code}"
-                        ),
-                    )
-                if exc.response.status_code == 429:
-                    raise DocumentExtractionError(
-                        "Image/PDF extraction failed: LLM API quota exceeded (HTTP 429) and local OCR found no readable text. "
-                        "Upload a clearer screenshot/photo, check your Gemini/OpenAI billing quota, or paste clinical text."
-                    ) from exc
-                raise DocumentExtractionError(
-                    f"Image/PDF extraction failed: LLM service returned HTTP {exc.response.status_code} and local OCR found no readable text. "
-                    "Upload a clearer photo or paste clinical text directly."
-                ) from exc
             raise DocumentExtractionError(f"LLM extraction failed: {exc}") from exc
         except (httpx.HTTPError, KeyError, IndexError, TypeError, ValidationError, json.JSONDecodeError) as exc:
             raise DocumentExtractionError(f"LLM extraction failed: {exc}") from exc
+
+    def _handle_llm_binary_or_text_fallback(
+        self,
+        *,
+        document_text: str,
+        document_type: DocumentType,
+        document_date: date | None,
+        has_file: bool,
+        file_base64: str | None,
+        mime_type: str | None,
+        reason: str,
+        exc: Exception,
+    ) -> DocumentExtractionPayload:
+        ocr_text = extract_text_from_binary(file_base64 or "", mime_type) if has_file else ""
+        ocr_engine = get_available_ocr_engine(mime_type) if has_file else None
+        combined_text = "\n".join(part for part in (document_text.strip(), ocr_text.strip()) if part)
+
+        if combined_text:
+            resolved_engine = ocr_engine if ocr_text else "offline_rule_parser"
+            logger.warning(
+                "LLM extraction unavailable (%s); falling back to %s.",
+                reason,
+                resolved_engine,
+            )
+            payload = self._fallback_extract(
+                combined_text,
+                document_type=document_type,
+                document_date=document_date,
+                reason=f"{reason} + {resolved_engine}" if ocr_text else reason,
+            )
+            return payload.model_copy(
+                update={
+                    "raw_text": combined_text,
+                    "extractor_used": resolved_engine,
+                }
+            )
+
+        if has_file:
+            if ocr_engine is None:
+                logger.warning(
+                    "Vision LLM failed (%s) and no local OCR engine (Tesseract / Windows OCR) is installed/available.",
+                    reason,
+                )
+                return DocumentExtractionPayload(
+                    raw_text=None,
+                    ocr_unavailable=True,
+                    extractor_used="none",
+                    extraction_notes=[
+                        f"Vision LLM unavailable ({reason}) and no local OCR engine (Tesseract/Windows OCR) is available."
+                    ],
+                )
+            logger.warning(
+                "Vision LLM unavailable (%s); local OCR (%s) extracted no readable text.",
+                reason,
+                ocr_engine,
+            )
+            return DocumentExtractionPayload(
+                raw_text="",
+                is_medical_imaging_without_report=True,
+                extractor_used=ocr_engine,
+                extraction_notes=[
+                    f"Vision LLM unavailable ({reason}); local OCR ({ocr_engine}) found no readable text in this image."
+                ],
+            )
+
+        raise DocumentExtractionError(f"LLM extraction failed ({reason}): {exc}") from exc
 
     @staticmethod
     def _fallback_extract(
@@ -751,7 +973,8 @@ class LLMDocumentExtractor(DocumentExtractor):
                 "extraction_notes": [
                     *fallback.extraction_notes,
                     f"Fell back to offline rule extractor after transient LLM error ({reason}).",
-                ]
+                ],
+                "raw_text": document_text,
             }
         )
 
@@ -942,25 +1165,62 @@ def ingest_document(
                 )
             else:
                 ocr_text = extract_text_from_binary(resolved_b64, inferred_mime)
+                ocr_engine = get_available_ocr_engine(inferred_mime)
                 combined_text = "\n".join(
                     part for part in (resolved_text.strip(), ocr_text.strip()) if part
                 )
                 if not combined_text:
-                    raise DocumentExtractionError(
-                        "No readable clinical text could be extracted locally from the uploaded image/PDF. "
-                        "Upload a clearer image or configure an active multimodal LLM key in backend/.env."
+                    if ocr_engine is None:
+                        logger.warning(
+                            "No vision LLM or local OCR engine available for '%s' (%s).",
+                            filename,
+                            inferred_mime,
+                        )
+                        extracted = DocumentExtractionPayload(
+                            raw_text=None,
+                            ocr_unavailable=True,
+                            extractor_used="none",
+                            extraction_notes=[
+                                "Neither an active vision LLM nor a local OCR engine (Tesseract / Windows OCR) is available."
+                            ],
+                        )
+                    else:
+                        extracted = DocumentExtractionPayload(
+                            raw_text="",
+                            is_medical_imaging_without_report=True,
+                            extractor_used=ocr_engine,
+                            extraction_notes=[
+                                f"Local OCR ({ocr_engine}) found no readable clinical report text in this image."
+                            ],
+                        )
+                else:
+                    extracted = active_extractor.extract(
+                        combined_text,
+                        document_type=document_type,
+                        document_date=effective_date,
                     )
-                extracted = active_extractor.extract(
-                    combined_text,
-                    document_type=document_type,
-                    document_date=effective_date,
-                )
+                    extracted = extracted.model_copy(
+                        update={
+                            "raw_text": extracted.raw_text or combined_text,
+                            "extractor_used": ocr_engine if ocr_text else (extracted.extractor_used or "offline_rule_parser"),
+                        }
+                    )
         else:
             extracted = active_extractor.extract(
                 resolved_text,
                 document_type=document_type,
                 document_date=effective_date,
             )
+
+        stored_raw_text = (
+            extracted.raw_text if extracted.raw_text is not None else resolved_text
+        )
+        doc.raw_text = stored_raw_text if stored_raw_text != "" else None
+        doc.text_quality = (
+            0.0 if extracted.ocr_unavailable else compute_text_quality(stored_raw_text)
+        )
+        doc.extractor_used = extracted.extractor_used or type(active_extractor).__name__
+        doc.extraction_notes = list(extracted.extraction_notes)
 
         med_items: list[ExtractedRecordItem] = []
         for med_in in extracted.medications:
@@ -1088,9 +1348,35 @@ def ingest_document(
                 )
             )
 
+        extracted_count = len(med_items) + len(lab_items) + len(diag_items) + len(allergy_items)
+        if extracted.ocr_unavailable:
+            final_status = ProcessingStatus.OCR_UNAVAILABLE
+            doc.failure_reason = (
+                extracted.extraction_notes[-1]
+                if extracted.extraction_notes
+                else "Neither an active vision LLM nor local OCR (Tesseract / Windows OCR) is available."
+            )
+        elif extracted_count == 0 and (
+            extracted.is_medical_imaging_without_report
+            or document_type == DocumentType.IMAGING_REPORT
+            or (
+                resolved_b64 is not None
+                and (not (doc.raw_text or "").strip() or (doc.text_quality or 0.0) < 0.35)
+            )
+        ):
+            final_status = ProcessingStatus.COMPLETED_NO_REPORT
+            doc.failure_reason = (
+                "No readable clinical report text or structured clinical entities were detected "
+                "(imaging study or low-readability scan — flagged for clinician review)."
+            )
+        else:
+            final_status = ProcessingStatus.COMPLETED
+
+        doc.processing_status = final_status
+        db.flush()
+
         analysis = analyze_patient(db, patient_id=patient_id, commit=False)
-        transitions.append(ProcessingStatus.COMPLETED)
-        doc.processing_status = ProcessingStatus.COMPLETED
+        transitions.append(final_status)
         db.commit()
         db.refresh(doc)
         for item in med_items + lab_items:
@@ -1100,6 +1386,7 @@ def ingest_document(
         persisted_doc = db.get(MedicalDocument, doc.id)
         if persisted_doc is not None:
             persisted_doc.processing_status = ProcessingStatus.FAILED
+            persisted_doc.failure_reason = str(exc)
             db.commit()
         if isinstance(exc, DocumentExtractionError):
             raise DocumentExtractionError(str(exc), document_id=doc.document_id) from exc

@@ -64,11 +64,36 @@ def get_db() -> Generator[Session, None, None]:
 
 
 def create_tables(target_engine: Engine | None = None) -> None:
-    """Create all declared database tables if they do not exist."""
+    """Create all declared database tables if they do not exist and apply additive SQLite columns."""
     # Import models so metadata is populated before create_all runs.
     from app.database import models  # noqa: F401
 
-    Base.metadata.create_all(bind=target_engine or engine)
+    active_engine = target_engine or engine
+    Base.metadata.create_all(bind=active_engine)
+
+    if active_engine.dialect.name == "sqlite":
+        _ensure_sqlite_document_columns(active_engine)
+
+
+def _ensure_sqlite_document_columns(active_engine: Engine) -> None:
+    """Safely add newly introduced metadata columns to existing SQLite medical_documents tables."""
+    required_columns = {
+        "raw_text": "TEXT",
+        "text_quality": "FLOAT",
+        "extractor_used": "VARCHAR(64)",
+        "extraction_notes": "TEXT",
+        "failure_reason": "TEXT",
+    }
+    with active_engine.begin() as conn:
+        existing = {
+            row[1]
+            for row in conn.execute(text("PRAGMA table_info(medical_documents)")).fetchall()
+        }
+        for col_name, col_type in required_columns.items():
+            if col_name not in existing:
+                conn.execute(
+                    text(f"ALTER TABLE medical_documents ADD COLUMN {col_name} {col_type}")
+                )
 
 
 def check_database_connection(db: Session) -> bool:

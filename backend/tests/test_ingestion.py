@@ -384,7 +384,197 @@ def test_binary_image_falls_back_to_local_ocr_on_llm_429(
         assert len(body["extracted"]["medications"]) == 1
         assert body["extracted"]["medications"][0]["medication"]["normalized_name"] == "amoxicillin"
         assert len(body["extracted"]["allergies"]) == 1
-        assert any("local OCR" in note for note in body["extracted"]["extraction_notes"])
+        assert body["document"]["raw_text"] is not None
+        assert body["document"]["text_quality"] is not None and body["document"]["text_quality"] > 0.5
+        assert any("offline rule extractor" in note.lower() for note in body["extracted"]["extraction_notes"])
+    finally:
+        app.dependency_overrides.pop(get_extractor_dependency, None)
+
+
+def _render_pillow_png_base64(lines: list[str], *, blank: bool = False) -> str:
+    """Generate a synthetic PNG image in memory via Pillow and return base64 string."""
+    import base64
+    from io import BytesIO
+    from PIL import Image, ImageDraw, ImageFont
+
+    img = Image.new("RGB", (920, 440), color=(255, 255, 255))
+    if not blank:
+        draw = ImageDraw.Draw(img)
+        font = ImageFont.load_default(size=20) if hasattr(ImageFont, "load_default") else ImageFont.load_default()
+        y = 28
+        for line in lines:
+            draw.text((28, y), line, fill=(0, 0, 0), font=font)
+            y += 46
+    buf = BytesIO()
+    img.save(buf, format="PNG")
+    return base64.b64encode(buf.getvalue()).decode("ascii")
+
+
+def test_pillow_synthetic_report_image_full_pipeline_and_report_endpoint(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Pillow report image with fake labs & Rx extracts items, normalizes, runs conflicts, and stores raw_text."""
+    from fastapi import FastAPI
+    from app.api.routes.documents import get_extractor_dependency
+    from app.services import extraction as extraction_mod
+
+    report_lines = [
+        "Allergy: Penicillin (severe)",
+        "Rx: Amoxicillin 500 mg TID",
+        "Fasting Glucose: 215 mg/dL (ref 70-100)",
+        "Hemoglobin: 10.2 g/dL (ref 12.0-16.0)",
+    ]
+    img_b64 = _render_pillow_png_base64(report_lines)
+
+    # Simulate vision LLM returning 429 so offline OCR fallback must read the Pillow image.
+    class _QuotaClient:
+        def __init__(self, *args, **kwargs) -> None:
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args) -> None:
+            return None
+
+        def post(self, *args, **kwargs):
+            return type(
+                "_Resp",
+                (),
+                {
+                    "raise_for_status": lambda self: (_ for _ in ()).throw(
+                        httpx.HTTPStatusError(
+                            "429",
+                            request=httpx.Request("POST", "https://example.test"),
+                            response=httpx.Response(429),
+                        )
+                    )
+                },
+            )()
+
+    monkeypatch.setattr(httpx, "Client", _QuotaClient)
+    if extraction_mod.get_available_ocr_engine("image/png") is None:
+        monkeypatch.setattr(extraction_mod, "get_available_ocr_engine", lambda _m=None: "mock_ocr")
+        monkeypatch.setattr(extraction_mod, "extract_text_from_binary", lambda _b, _m=None: "\n".join(report_lines))
+
+    app = client.app
+    assert isinstance(app, FastAPI)
+    llm_ext = LLMDocumentExtractor(provider="gemini", api_key="test-key", model="gemini-3-flash-preview")
+    app.dependency_overrides[get_extractor_dependency] = lambda: llm_ext
+    try:
+        resp = client.post(
+            "/api/v1/patients/PAT-SYNTH-010/documents",
+            json={
+                "document_type": "lab_report",
+                "original_filename": "pillow_lab_and_rx.png",
+                "file_base64": img_b64,
+                "mime_type": "image/png",
+            },
+        )
+        assert resp.status_code == 201
+        body = resp.json()
+        assert body["processing_status"] == "completed"
+        assert body["document"]["raw_text"]
+        assert body["document"]["text_quality"] >= 0.5
+        assert len(body["extracted"]["medications"]) >= 1
+        assert len(body["extracted"]["labs"]) >= 2
+        assert len(body["extracted"]["allergies"]) >= 1
+        assert body["findings_count"] >= 1
+
+        doc_id = body["document"]["document_id"]
+        detail_resp = client.get(f"/api/v1/patients/PAT-SYNTH-010/documents/{doc_id}")
+        assert detail_resp.status_code == 200
+        detail = detail_resp.json()
+        assert detail["document"]["raw_text"] == body["document"]["raw_text"]
+        assert detail["findings_count"] == body["findings_count"]
+    finally:
+        app.dependency_overrides.pop(get_extractor_dependency, None)
+
+
+def test_blank_or_gibberish_image_produces_completed_no_report_and_finding(
+    client: TestClient,
+) -> None:
+    """Blank/unreadable medical image ends in completed_no_report with clinician-review finding in timeline."""
+    blank_b64 = _render_pillow_png_base64([], blank=True)
+    resp = client.post(
+        "/api/v1/patients/PAT-SYNTH-010/documents",
+        json={
+            "document_type": "imaging_report",
+            "original_filename": "chest_xray_no_text.png",
+            "file_base64": blank_b64,
+            "mime_type": "image/png",
+        },
+    )
+    assert resp.status_code == 201
+    body = resp.json()
+    assert body["processing_status"] == "completed_no_report"
+    assert body["findings_count"] >= 1
+    assert any(
+        "imaging study without a report - needs clinician review" in f["explanation"].lower()
+        for f in body["findings"]
+    )
+
+    summary_resp = client.get("/api/v1/patients/PAT-SYNTH-010/summary")
+    assert summary_resp.status_code == 200
+    summary = summary_resp.json()
+    doc_events = [
+        item
+        for item in summary["timeline"]
+        if item["record_type"] == "document" and item["document_id"] == body["document"]["document_id"]
+    ]
+    assert len(doc_events) == 1
+    assert any(
+        "imaging study without a report - needs clinician review" in f["explanation"].lower()
+        for f in doc_events[0]["findings"]
+    )
+
+
+def test_image_upload_sets_ocr_unavailable_when_no_vision_or_ocr_engine(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """When neither Vision LLM nor local OCR is available, document gets visible status ocr_unavailable."""
+    from fastapi import FastAPI
+    from app.api.routes.documents import get_extractor_dependency
+    from app.services import extraction as extraction_mod
+
+    class _UnavailableClient:
+        def __init__(self, *args, **kwargs) -> None:
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args) -> None:
+            return None
+
+        def post(self, *args, **kwargs):
+            raise httpx.ReadTimeout("Simulated unreachable LLM")
+
+    monkeypatch.setattr(httpx, "Client", _UnavailableClient)
+    monkeypatch.setattr(extraction_mod, "get_available_ocr_engine", lambda _m=None: None)
+    monkeypatch.setattr(extraction_mod, "extract_text_from_binary", lambda _b, _m=None: "")
+
+    app = client.app
+    assert isinstance(app, FastAPI)
+    llm_ext = LLMDocumentExtractor(provider="gemini", api_key="test-key", model="gemini-3-flash-preview")
+    app.dependency_overrides[get_extractor_dependency] = lambda: llm_ext
+    try:
+        resp = client.post(
+            "/api/v1/patients/PAT-SYNTH-010/documents",
+            json={
+                "document_type": "lab_report",
+                "original_filename": "unreadable_scan.png",
+                "file_base64": _render_pillow_png_base64(["Test 1 2 3"]),
+                "mime_type": "image/png",
+            },
+        )
+        assert resp.status_code == 201
+        body = resp.json()
+        assert body["processing_status"] == "ocr_unavailable"
+        assert body["document"]["text_quality"] == 0.0
+        assert body["document"]["failure_reason"]
     finally:
         app.dependency_overrides.pop(get_extractor_dependency, None)
 

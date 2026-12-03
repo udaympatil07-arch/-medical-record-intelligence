@@ -67,7 +67,7 @@ class PatientCreateResponse(BaseModel):
 
 
 class MedicalDocumentResponse(BaseModel):
-    """Serialized medical document metadata."""
+    """Serialized medical document metadata and extracted raw text provenance."""
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -78,6 +78,11 @@ class MedicalDocumentResponse(BaseModel):
     original_filename: str
     upload_date: datetime
     processing_status: ProcessingStatus
+    raw_text: str | None = None
+    text_quality: float | None = None
+    extractor_used: str | None = None
+    extraction_notes: list[str] = Field(default_factory=list)
+    failure_reason: str | None = None
 
 
 class PatientSummaryResponse(BaseModel):

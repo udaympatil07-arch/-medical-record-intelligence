@@ -575,3 +575,39 @@ RESET_RESPONSES: dict[int | str, dict[str, Any]] = {
         },
     },
 }
+
+DOCUMENT_DETAIL_RESPONSES: dict[int | str, dict[str, Any]] = {
+    200: {
+        "description": "Detailed report view for one uploaded patient document.",
+        "content": {
+            "application/json": {
+                "example": {
+                    "document": {
+                        "id": 1,
+                        "document_id": "DOC-ING-1A2B3C4D5E",
+                        "patient_id": "PAT-1A2B3C4D",
+                        "document_type": "lab_report",
+                        "original_filename": "lab_report_scan.png",
+                        "upload_date": "2026-12-03T12:00:00Z",
+                        "processing_status": "completed",
+                        "raw_text": "Hemoglobin: 10.8 g/dL\nHbA1c: 8.4 %",
+                        "text_quality": 0.94,
+                        "extractor_used": "windows_ocr",
+                        "extraction_notes": ["Extracted 2 lab results from uploaded report."],
+                        "failure_reason": None,
+                    },
+                    "extracted": {
+                        "medications": [],
+                        "labs": [],
+                        "diagnoses": [],
+                        "allergies": [],
+                        "extraction_notes": [],
+                    },
+                    "findings_count": 1,
+                    "findings": [],
+                }
+            }
+        },
+    },
+    **COMMON_PATIENT_ERROR_RESPONSES,
+}

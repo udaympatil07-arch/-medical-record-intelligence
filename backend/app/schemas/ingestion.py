@@ -108,3 +108,12 @@ class DocumentIngestResponse(BaseModel):
     normalization: NormalizationSummaryResponse
     findings_count: int
     findings: list[FindingResponse]
+
+
+class DocumentDetailResponse(BaseModel):
+    """Full report view for a single uploaded document: status, raw text, extracted items, and findings."""
+
+    document: MedicalDocumentResponse
+    extracted: ExtractedRecordsResponse
+    findings_count: int
+    findings: list[FindingResponse]

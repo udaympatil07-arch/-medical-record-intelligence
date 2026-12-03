@@ -1311,6 +1311,112 @@
         }
       }
     },
+    "/api/v1/patients/{patient_id}/documents/{document_id}": {
+      "get": {
+        "tags": [
+          "Documents"
+        ],
+        "summary": "Fetch full extraction status, raw text, extracted items, and findings for one document",
+        "description": "Return full provenance and extraction report details for a single uploaded document.",
+        "operationId": "get_patient_document_detail_api_v1_patients__patient_id__documents__document_id__get",
+        "parameters": [
+          {
+            "name": "patient_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Patient Id"
+            }
+          },
+          {
+            "name": "document_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Document Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Detailed report view for one uploaded patient document.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DocumentDetailResponse"
+                },
+                "example": {
+                  "document": {
+                    "id": 1,
+                    "document_id": "DOC-ING-1A2B3C4D5E",
+                    "patient_id": "PAT-1A2B3C4D",
+                    "document_type": "lab_report",
+                    "original_filename": "lab_report_scan.png",
+                    "upload_date": "2026-12-03T12:00:00Z",
+                    "processing_status": "completed",
+                    "raw_text": "Hemoglobin: 10.8 g/dL\nHbA1c: 8.4 %",
+                    "text_quality": 0.94,
+                    "extractor_used": "windows_ocr",
+                    "extraction_notes": [
+                      "Extracted 2 lab results from uploaded report."
+                    ]
+                  },
+                  "extracted": {
+                    "medications": [],
+                    "labs": [],
+                    "diagnoses": [],
+                    "allergies": [],
+                    "extraction_notes": []
+                  },
+                  "findings_count": 1,
+                  "findings": []
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Patient was not found.",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error_code": "HTTP_404",
+                  "message": "Patient 'PAT-SYNTH-999' was not found.",
+                  "details": [],
+                  "timestamp": "2026-12-03T12:00:00Z"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error in path or query parameters.",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error_code": "VALIDATION_ERROR",
+                  "message": "Request validation failed.",
+                  "details": [
+                    {
+                      "location": "query.limit",
+                      "message": "Input should be greater than or equal to 1",
+                      "type": "greater_than_equal"
+                    }
+                  ],
+                  "timestamp": "2026-12-03T12:00:00Z"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/patients/{patient_id}/analyze": {
       "post": {
         "tags": [
@@ -1916,6 +2022,36 @@
         ],
         "title": "DiagnosisStatus",
         "description": "Lifecycle status of a recorded clinical diagnosis."
+      },
+      "DocumentDetailResponse": {
+        "properties": {
+          "document": {
+            "$ref": "#/components/schemas/MedicalDocumentResponse"
+          },
+          "extracted": {
+            "$ref": "#/components/schemas/ExtractedRecordsResponse"
+          },
+          "findings_count": {
+            "type": "integer",
+            "title": "Findings Count"
+          },
+          "findings": {
+            "items": {
+              "$ref": "#/components/schemas/FindingResponse"
+            },
+            "type": "array",
+            "title": "Findings"
+          }
+        },
+        "type": "object",
+        "required": [
+          "document",
+          "extracted",
+          "findings_count",
+          "findings"
+        ],
+        "title": "DocumentDetailResponse",
+        "description": "Full report view for a single uploaded document: status, raw text, extracted items, and findings."
       },
       "DocumentIngestRequest": {
         "properties": {
@@ -2694,6 +2830,57 @@
           },
           "processing_status": {
             "$ref": "#/components/schemas/ProcessingStatus"
+          },
+          "raw_text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Raw Text"
+          },
+          "text_quality": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Text Quality"
+          },
+          "extractor_used": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Extractor Used"
+          },
+          "extraction_notes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Extraction Notes"
+          },
+          "failure_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Failure Reason"
           }
         },
         "type": "object",
@@ -2707,7 +2894,7 @@
           "processing_status"
         ],
         "title": "MedicalDocumentResponse",
-        "description": "Serialized medical document metadata."
+        "description": "Serialized medical document metadata and extracted raw text provenance."
       },
       "MedicationResponse": {
         "properties": {
@@ -3508,6 +3695,8 @@
           "pending",
           "processing",
           "completed",
+          "completed_no_report",
+          "ocr_unavailable",
           "failed"
         ],
         "title": "ProcessingStatus",

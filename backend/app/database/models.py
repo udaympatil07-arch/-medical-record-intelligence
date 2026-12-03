@@ -1,5 +1,7 @@
 """SQLAlchemy 2.0 ORM models for patients and medical documents."""
 
+import json
+
 from datetime import date, datetime, timezone
 from enum import Enum
 
@@ -40,6 +42,8 @@ class ProcessingStatus(str, Enum):
     PENDING = "pending"
     PROCESSING = "processing"
     COMPLETED = "completed"
+    COMPLETED_NO_REPORT = "completed_no_report"
+    OCR_UNAVAILABLE = "ocr_unavailable"
     FAILED = "failed"
 
 
@@ -166,6 +170,28 @@ class MedicalDocument(Base):
         default=ProcessingStatus.PENDING,
         nullable=False,
     )
+    raw_text: Mapped[str | None] = mapped_column(Text, nullable=True)
+    text_quality: Mapped[float | None] = mapped_column(Float, nullable=True)
+    extractor_used: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    extraction_notes_json: Mapped[str | None] = mapped_column("extraction_notes", Text, nullable=True)
+    failure_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+    @property
+    def extraction_notes(self) -> list[str]:
+        """Return extraction notes decoded from JSON storage."""
+        if not self.extraction_notes_json:
+            return []
+        try:
+            parsed = json.loads(self.extraction_notes_json)
+            if isinstance(parsed, list):
+                return [str(item) for item in parsed]
+        except (TypeError, ValueError):
+            pass
+        return [self.extraction_notes_json]
+
+    @extraction_notes.setter
+    def extraction_notes(self, notes: list[str] | tuple[str, ...] | None) -> None:
+        self.extraction_notes_json = json.dumps(list(notes)) if notes else None
 
     patient: Mapped["Patient"] = relationship(back_populates="documents")
     medications: Mapped[list["Medication"]] = relationship(

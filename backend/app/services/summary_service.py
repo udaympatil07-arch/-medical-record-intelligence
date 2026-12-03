@@ -22,6 +22,7 @@ from app.database.models import (
     MedicalDocument,
     Medication,
     Patient,
+    ProcessingStatus,
     RecordProvenance,
 )
 
@@ -339,6 +340,28 @@ def build_patient_summary(
 
     for doc in patient.documents:
         doc_date = doc.upload_date.date()
+        status_val = doc.processing_status.value
+        doc_findings = tuple(findings_by_doc.get(doc.document_id, ()))
+        if doc.processing_status == ProcessingStatus.COMPLETED_NO_REPORT:
+            doc_summary = (
+                f"Uploaded {doc.document_type.value} ({doc.original_filename}) — "
+                f"no readable report text extracted (needs clinician review)."
+            )
+        elif doc.processing_status == ProcessingStatus.OCR_UNAVAILABLE:
+            doc_summary = (
+                f"Uploaded {doc.document_type.value} ({doc.original_filename}) — "
+                f"OCR unavailable: {doc.failure_reason or 'no vision LLM or local OCR engine available'}."
+            )
+        elif doc.processing_status == ProcessingStatus.FAILED:
+            doc_summary = (
+                f"Uploaded {doc.document_type.value} ({doc.original_filename}) — "
+                f"failed: {doc.failure_reason or 'extraction failed'}."
+            )
+        else:
+            doc_summary = (
+                f"Uploaded {doc.document_type.value} ({doc.original_filename}) — "
+                f"status: {status_val}."
+            )
         entries.append(
             TimelineEntry(
                 event_id=f"document:{doc.id}",
@@ -348,16 +371,18 @@ def build_patient_summary(
                 document_id=doc.document_id,
                 document_type=doc.document_type,
                 title=f"{doc.document_type.value.replace('_', ' ').title()}: {doc.original_filename}",
-                summary=(
-                    f"Uploaded {doc.document_type.value} ({doc.original_filename}) — "
-                    f"status: {doc.processing_status.value}."
-                ),
+                summary=doc_summary,
                 details={
                     "original_filename": doc.original_filename,
                     "upload_date": doc.upload_date.isoformat(),
-                    "processing_status": doc.processing_status.value,
+                    "processing_status": status_val,
+                    "raw_text": doc.raw_text,
+                    "text_quality": doc.text_quality,
+                    "extractor_used": doc.extractor_used,
+                    "extraction_notes": doc.extraction_notes,
+                    "failure_reason": doc.failure_reason,
                 },
-                findings=tuple(findings_by_doc.get(doc.document_id, ())),
+                findings=doc_findings,
             )
         )
 
