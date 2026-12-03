@@ -6,9 +6,12 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
 import json
+import logging
 import re
 from typing import Any
 from uuid import uuid4
+
+logger = logging.getLogger(__name__)
 
 import httpx
 from pydantic import BaseModel, Field, ValidationError, field_validator
@@ -492,8 +495,54 @@ class LLMDocumentExtractor(DocumentExtractor):
             else:
                 raise DocumentExtractionError(f"Unsupported LLM provider '{self.provider}'.")
             return DocumentExtractionPayload.model_validate_json(raw_json)
+        except (httpx.TimeoutException, httpx.ConnectError) as exc:
+            logger.warning(
+                "LLM extraction timed out or failed to connect (%s); falling back to rule extractor.",
+                exc,
+            )
+            return self._fallback_extract(
+                document_text,
+                document_type=document_type,
+                document_date=document_date,
+                reason=type(exc).__name__,
+            )
+        except httpx.HTTPStatusError as exc:
+            if exc.response.status_code in {429, 500, 502, 503, 504}:
+                logger.warning(
+                    "LLM extraction received transient HTTP %s; falling back to rule extractor.",
+                    exc.response.status_code,
+                )
+                return self._fallback_extract(
+                    document_text,
+                    document_type=document_type,
+                    document_date=document_date,
+                    reason=f"HTTP {exc.response.status_code}",
+                )
+            raise DocumentExtractionError(f"LLM extraction failed: {exc}") from exc
         except (httpx.HTTPError, KeyError, IndexError, TypeError, ValidationError, json.JSONDecodeError) as exc:
             raise DocumentExtractionError(f"LLM extraction failed: {exc}") from exc
+
+    @staticmethod
+    def _fallback_extract(
+        document_text: str,
+        *,
+        document_type: DocumentType,
+        document_date: date | None,
+        reason: str,
+    ) -> DocumentExtractionPayload:
+        fallback = MockDocumentExtractor().extract(
+            document_text,
+            document_type=document_type,
+            document_date=document_date,
+        )
+        return fallback.model_copy(
+            update={
+                "extraction_notes": [
+                    *fallback.extraction_notes,
+                    f"Fell back to offline rule extractor after transient LLM error ({reason}).",
+                ]
+            }
+        )
 
     def _call_openai(
         self,

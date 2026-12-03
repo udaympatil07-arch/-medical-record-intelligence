@@ -286,6 +286,10 @@ export const backendApi = {
 
   async getReferenceCoverage(): Promise<BackendReferenceCoverageResponse | null> {
     try {
+      const spec = await requestJson<{ paths?: Record<string, unknown> }>('/openapi.json');
+      if (!spec.paths || !('/api/v1/reference/coverage' in spec.paths)) {
+        return null;
+      }
       return await requestJson<BackendReferenceCoverageResponse>('/api/v1/reference/coverage');
     } catch {
       return null;

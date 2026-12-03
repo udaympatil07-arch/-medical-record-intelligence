@@ -56,7 +56,7 @@ class Settings(BaseSettings):
         description="Optional override base URL for OpenAI-compatible LLM endpoints.",
     )
     llm_timeout_seconds: float = Field(
-        default=30.0,
+        default=60.0,
         ge=1.0,
         le=120.0,
         description="HTTP timeout in seconds for external LLM API calls.",

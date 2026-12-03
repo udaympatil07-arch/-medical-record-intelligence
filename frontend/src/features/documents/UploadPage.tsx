@@ -90,9 +90,12 @@ export function UploadPage({ onNavigate }: { onNavigate: (route: NavRouteId) => 
     if (validItems.length === 0) return;
     setQueue((prev) => [...validItems, ...prev]);
 
-    validItems.forEach((item, index) => {
-      if (isLiveBackend && !item.simulateFailure) {
-        void (async () => {
+    const liveItems = validItems.filter((item) => isLiveBackend && !item.simulateFailure);
+    const simulatedItems = validItems.filter((item) => !isLiveBackend || item.simulateFailure);
+
+    if (liveItems.length > 0) {
+      void (async () => {
+        for (const item of liveItems) {
           setQueue((prev) =>
             prev.map((q) =>
               q.localId === item.localId
@@ -166,9 +169,11 @@ export function UploadPage({ onNavigate }: { onNavigate: (route: NavRouteId) => 
               description: message,
             });
           }
-        })();
-        return;
-      }
+        }
+      })();
+    }
+
+    simulatedItems.forEach((item, index) => {
 
       const startDelay = 250 + index * 300;
       window.setTimeout(() => {

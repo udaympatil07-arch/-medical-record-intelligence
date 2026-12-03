@@ -260,3 +260,34 @@ def test_ingest_document_failure_marks_status_failed_and_validates_errors(
         )
         assert failed_doc is not None
         assert failed_doc.processing_status == ProcessingStatus.FAILED
+
+
+def test_llm_extractor_falls_back_on_transient_timeout(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Transient network timeouts/503s fall back to MockDocumentExtractor with an explicit note."""
+
+    class _TimeoutClient:
+        def __init__(self, *args, **kwargs) -> None:
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args) -> None:
+            return None
+
+        def post(self, *args, **kwargs):
+            raise httpx.ReadTimeout("Simulated upstream LLM read timeout")
+
+    monkeypatch.setattr(httpx, "Client", _TimeoutClient)
+    llm_ext = LLMDocumentExtractor(
+        provider="gemini",
+        api_key="test-key-from-env",
+        model="gemini-3-flash-preview",
+    )
+    payload = llm_ext.extract(
+        "Rx: Ibuprofen 400 mg PRN for knee pain. Allergy: Penicillin (hives).",
+        document_type=DocumentType.PRESCRIPTION,
+        document_date=date(2026, 2, 10),
+    )
+    assert any(m.drug_name.lower() == "ibuprofen" for m in payload.medications)
+    assert any("Fell back to offline rule extractor" in note for note in payload.extraction_notes)
