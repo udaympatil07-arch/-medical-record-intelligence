@@ -55,6 +55,8 @@ interface AppShellProps {
   activePatientId: string;
   onSelectPatient: (patientId: string) => void;
   totalOpenAlerts: number;
+  isLiveBackend?: boolean;
+  backendModeLabel?: string;
   children: ReactNode;
 }
 
@@ -66,6 +68,8 @@ export function AppShell({
   activePatientId,
   onSelectPatient,
   totalOpenAlerts,
+  isLiveBackend = false,
+  backendModeLabel = 'Local Synthetic Adapter',
   children,
 }: AppShellProps) {
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
@@ -185,9 +189,19 @@ export function AppShell({
       </div>
 
       <div className="border-t border-[#284A47] bg-[#0E201E] p-3">
-        <p className="text-[11px] font-semibold text-white">Local Synthetic Adapter</p>
+        <div className="flex items-center gap-1.5">
+          <span
+            className={cn(
+              'inline-block h-2 w-2 rounded-full',
+              isLiveBackend ? 'bg-[#C2D94E]' : 'bg-[#F3D7A4]'
+            )}
+          />
+          <p className="text-[11px] font-semibold text-white">
+            {isLiveBackend ? 'FastAPI Backend Connected' : 'Local Synthetic Adapter'}
+          </p>
+        </div>
         <p className="mt-0.5 text-[11px] leading-4 text-[#B5C5C1]">
-          OCR, extraction, clinical rules, sharing &amp; dispatch require backend integration.
+          {backendModeLabel}
         </p>
       </div>
     </div>

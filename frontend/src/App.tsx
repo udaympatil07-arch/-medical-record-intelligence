@@ -17,7 +17,8 @@ import { BenchmarksPage } from '@/features/benchmarks/BenchmarksPage';
 function MediTraceAppContent() {
   const [showLanding, setShowLanding] = useState(true);
   const [activeRoute, setActiveRoute] = useState<NavRouteId>('dashboard');
-  const { snapshot, activePatientId, setActivePatientId } = useMediTrace();
+  const { snapshot, activePatientId, setActivePatientId, isLiveBackend, backendModeLabel } =
+    useMediTrace();
 
   const shellPatients: ShellPatientSummary[] = snapshot.patients.map((p) => {
     const openAlertsCount = snapshot.alerts.filter(
@@ -60,6 +61,8 @@ function MediTraceAppContent() {
       activePatientId={activePatientId}
       onSelectPatient={setActivePatientId}
       totalOpenAlerts={totalOpenAlerts}
+      isLiveBackend={isLiveBackend}
+      backendModeLabel={backendModeLabel}
     >
       {activeRoute === 'dashboard' ? <DashboardPage onNavigate={setActiveRoute} /> : null}
       {activeRoute === 'patient' ? <PatientWorkspacePage onNavigate={setActiveRoute} /> : null}

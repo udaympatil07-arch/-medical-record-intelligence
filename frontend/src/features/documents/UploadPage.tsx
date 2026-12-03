@@ -35,8 +35,10 @@ const ALLOWED_EXT = ['.pdf', '.png', '.jpg', '.jpeg', '.txt'];
 export function UploadPage({ onNavigate }: { onNavigate: (route: NavRouteId) => void }) {
   const {
     snapshot,
+    isLiveBackend,
     activePatientId,
     setActivePatientId,
+    uploadDocument,
     uploadSimulatedDocument,
     retryFailedDocument,
   } = useMediTrace();
@@ -54,9 +56,11 @@ export function UploadPage({ onNavigate }: { onNavigate: (route: NavRouteId) => 
 
   const failedLibraryDocs = snapshot.documents.filter((d) => d.processingStatus === 'failed');
 
-  const enqueueFiles = (files: { name: string; sizeBytes: number; simulateFailure?: boolean }[]) => {
+  const enqueueFiles = (
+    files: { name: string; sizeBytes: number; simulateFailure?: boolean; textContent?: string }[]
+  ) => {
     setValidationError(null);
-    const validItems: QueuedFileItem[] = [];
+    const validItems: (QueuedFileItem & { textContent?: string })[] = [];
 
     for (const f of files) {
       const lower = f.name.toLowerCase();
@@ -75,8 +79,11 @@ export function UploadPage({ onNavigate }: { onNavigate: (route: NavRouteId) => 
         sizeLabel: `${Math.max(12, Math.round(f.sizeBytes / 1024))} KB`,
         status: 'queued',
         progress: 10,
-        stepText: 'Queued for simulated OCR & schema extraction',
+        stepText: isLiveBackend && !f.simulateFailure
+          ? 'Queued for FastAPI /api/v1/patients/{id}/documents ingestion'
+          : 'Queued for simulated OCR & schema extraction',
         simulateFailure: Boolean(f.simulateFailure),
+        textContent: f.textContent,
       });
     }
 
@@ -84,6 +91,85 @@ export function UploadPage({ onNavigate }: { onNavigate: (route: NavRouteId) => 
     setQueue((prev) => [...validItems, ...prev]);
 
     validItems.forEach((item, index) => {
+      if (isLiveBackend && !item.simulateFailure) {
+        void (async () => {
+          setQueue((prev) =>
+            prev.map((q) =>
+              q.localId === item.localId
+                ? {
+                    ...q,
+                    status: 'processing',
+                    progress: 45,
+                    stepText: 'Extracting clinical facts & running conflict detection via FastAPI…',
+                  }
+                : q
+            )
+          );
+          try {
+            const created = await uploadDocument({
+              patientId: activePatientId,
+              fileName: item.fileName,
+              documentType,
+              language,
+              versionStatus,
+              simulateFailure: false,
+              sampleContent: item.textContent?.trim() ? item.textContent : sampleText,
+            });
+
+            setQueue((prev) =>
+              prev.map((q) =>
+                q.localId === item.localId
+                  ? {
+                      ...q,
+                      status: created.processingStatus === 'failed' ? 'failed' : 'completed',
+                      progress: 100,
+                      stepText:
+                        created.processingStatus === 'failed'
+                          ? 'Backend extraction reported failure'
+                          : 'Ingested, normalized & analyzed via FastAPI',
+                      errorText: created.failureReason,
+                      createdDocId: created.id,
+                    }
+                  : q
+              )
+            );
+
+            pushToast({
+              tone: created.processingStatus === 'failed' ? 'error' : 'success',
+              title:
+                created.processingStatus === 'failed'
+                  ? `Backend ingest failed: ${item.fileName}`
+                  : `Live extraction completed: ${item.fileName}`,
+              description:
+                created.processingStatus === 'failed'
+                  ? created.failureReason ?? 'Check clinical document text payload.'
+                  : 'Document saved to backend database and conflict findings refreshed.',
+            });
+          } catch (err) {
+            const message = err instanceof Error ? err.message : 'Backend ingest request failed';
+            setQueue((prev) =>
+              prev.map((q) =>
+                q.localId === item.localId
+                  ? {
+                      ...q,
+                      status: 'failed',
+                      progress: 100,
+                      stepText: 'FastAPI ingestion request failed',
+                      errorText: message,
+                    }
+                  : q
+              )
+            );
+            pushToast({
+              tone: 'error',
+              title: `Upload failed: ${item.fileName}`,
+              description: message,
+            });
+          }
+        })();
+        return;
+      }
+
       const startDelay = 250 + index * 300;
       window.setTimeout(() => {
         setQueue((prev) =>
@@ -113,7 +199,7 @@ export function UploadPage({ onNavigate }: { onNavigate: (route: NavRouteId) => 
           language,
           versionStatus,
           simulateFailure: item.simulateFailure,
-          sampleContent: sampleText,
+          sampleContent: item.textContent?.trim() ? item.textContent : sampleText,
         });
 
         setQueue((prev) =>
@@ -152,11 +238,14 @@ export function UploadPage({ onNavigate }: { onNavigate: (route: NavRouteId) => 
   const handleDrop = (e: DragEvent<HTMLDivElement>) => {
     e.preventDefault();
     setIsDragging(false);
-    const list = Array.from(e.dataTransfer.files).map((f) => ({
-      name: f.name,
-      sizeBytes: f.size,
-    }));
-    enqueueFiles(list);
+    const dropped = Array.from(e.dataTransfer.files);
+    void Promise.all(
+      dropped.map(async (f) => ({
+        name: f.name,
+        sizeBytes: f.size,
+        textContent: f.name.toLowerCase().endsWith('.txt') ? await f.text() : undefined,
+      }))
+    ).then((list) => enqueueFiles(list));
   };
 
   const retryQueuedItem = (item: QueuedFileItem) => {
@@ -263,11 +352,15 @@ export function UploadPage({ onNavigate }: { onNavigate: (route: NavRouteId) => 
             </div>
 
             <Textarea
-              label="Simulated Extracted Text Preview (for quick demo testing)"
+              label={
+                isLiveBackend
+                  ? 'Clinical Document Text Payload (sent to FastAPI unless a .txt file is dropped)'
+                  : 'Simulated Extracted Text Preview (for quick demo testing)'
+              }
               rows={2}
               value={sampleText}
               onChange={(e) => setSampleText(e.target.value)}
-              hint="Include 'Ibuprofen' for Eleanor Vance to watch dynamic re-evaluation raise a simulated NSAID + Warfarin alert."
+              hint="Include 'Ibuprofen' or 'Potassium 6.1 mmol/L' to watch live backend extraction & conflict rules trigger immediately."
             />
 
             {/* Drag and Drop Area */}
@@ -304,12 +397,17 @@ export function UploadPage({ onNavigate }: { onNavigate: (route: NavRouteId) => 
                     accept=".pdf,.png,.jpg,.jpeg,.txt"
                     className="sr-only"
                     onChange={(e) => {
-                      const files = Array.from(e.target.files ?? []).map((f) => ({
-                        name: f.name,
-                        sizeBytes: f.size,
-                      }));
-                      enqueueFiles(files);
+                      const selected = Array.from(e.target.files ?? []);
                       e.target.value = '';
+                      void Promise.all(
+                        selected.map(async (f) => ({
+                          name: f.name,
+                          sizeBytes: f.size,
+                          textContent: f.name.toLowerCase().endsWith('.txt')
+                            ? await f.text()
+                            : undefined,
+                        }))
+                      ).then((files) => enqueueFiles(files));
                     }}
                   />
                 </label>
