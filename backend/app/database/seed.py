@@ -1,8 +1,9 @@
-"""Standalone seed script creating 20 synthetic patients, multi-provider documents,
-traceable clinical records, planted conflicts, and ground_truth.json.
+"""Demo and evaluation tool only: standalone seed script creating 20 synthetic
+patients, multi-provider documents, traceable clinical records, planted
+conflicts, and ground_truth.json.
 
-Usage:
-    python -m app.database.seed
+This module does NOT auto-seed unless SEED_SYNTHETIC_DATA=true or explicitly
+executed via the CLI for demo or benchmark evaluation:
     python -m app.database.seed --force
 """
 

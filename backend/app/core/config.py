@@ -37,7 +37,8 @@ class Settings(BaseSettings):
         ]
     )
 
-    seed_synthetic_data: bool = True
+    seed_synthetic_data: bool = False
+    allow_reset: bool = False
 
     llm_provider: str = Field(
         default="mock",

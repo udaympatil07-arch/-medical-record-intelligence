@@ -52,7 +52,140 @@
         }
       }
     },
+    "/api/v1/reset": {
+      "post": {
+        "tags": [
+          "Health"
+        ],
+        "summary": "Wipe all patient and clinical data from the main database (guarded by ALLOW_RESET)",
+        "description": "Clear all main database tables when ALLOW_RESET=true is explicitly enabled.",
+        "operationId": "reset_main_database_api_v1_reset_post",
+        "responses": {
+          "200": {
+            "description": "Database wiped cleanly when ALLOW_RESET=true.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Reset Main Database Api V1 Reset Post"
+                },
+                "example": {
+                  "status": "reset",
+                  "deleted": {
+                    "finding_evidence": 0,
+                    "findings": 0,
+                    "record_provenance": 0,
+                    "allergies": 0,
+                    "diagnoses": 0,
+                    "lab_results": 0,
+                    "medications": 0,
+                    "medical_documents": 0,
+                    "patients": 0
+                  },
+                  "timestamp": "2026-12-03T12:00:00Z"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Reset endpoint is disabled (ALLOW_RESET=false).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "error_code": "HTTP_403",
+                  "message": "Database reset is disabled. Set ALLOW_RESET=true to enable.",
+                  "details": [],
+                  "timestamp": "2026-12-03T12:00:00Z"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/patients": {
+      "post": {
+        "tags": [
+          "Patients"
+        ],
+        "summary": "Create a new patient chart (synthetic/de-identified data only)",
+        "description": "Create a new patient record from scratch with strict validation.",
+        "operationId": "create_patient_endpoint_api_v1_patients_post",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PatientCreateRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Patient chart created cleanly.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PatientCreateResponse"
+                },
+                "example": {
+                  "id": 1,
+                  "patient_id": "PAT-1A2B3C4D",
+                  "full_name": "Jordan Patel",
+                  "date_of_birth": "1982-06-15",
+                  "gender": "Female",
+                  "created_at": "2026-12-03T12:00:00Z",
+                  "document_count": 0,
+                  "synthetic_only_notice": "Demo & research system \u2014 enter synthetic or de-identified records only."
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Duplicate patient_id.",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error_code": "HTTP_409",
+                  "message": "Patient 'PAT-1A2B3C4D' already exists.",
+                  "details": [],
+                  "timestamp": "2026-12-03T12:00:00Z"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error in path or query parameters.",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error_code": "VALIDATION_ERROR",
+                  "message": "Request validation failed.",
+                  "details": [
+                    {
+                      "location": "query.limit",
+                      "message": "Input should be greater than or equal to 1",
+                      "type": "greater_than_equal"
+                    }
+                  ],
+                  "timestamp": "2026-12-03T12:00:00Z"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
       "get": {
         "tags": [
           "Patients"
@@ -1526,11 +1659,23 @@
             "required": false,
             "schema": {
               "type": "boolean",
-              "description": "Whether to run conflict analysis across all patients before scoring.",
+              "description": "Whether to run conflict analysis across evaluation patients before scoring.",
               "default": true,
               "title": "Run Analysis"
             },
-            "description": "Whether to run conflict analysis across all patients before scoring."
+            "description": "Whether to run conflict analysis across evaluation patients before scoring."
+          },
+          {
+            "name": "isolated",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "description": "Evaluate in a dedicated isolated in-memory database so the main application database is never modified.",
+              "default": true,
+              "title": "Isolated"
+            },
+            "description": "Evaluate in a dedicated isolated in-memory database so the main application database is never modified."
           }
         ],
         "responses": {
@@ -2867,6 +3012,102 @@
         ],
         "title": "PatientAnalysisSummaryItem",
         "description": "Per-patient summary entry within a batch analysis response."
+      },
+      "PatientCreateRequest": {
+        "properties": {
+          "patient_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Patient Id",
+            "description": "Optional external patient ID (auto-generated if omitted)."
+          },
+          "full_name": {
+            "type": "string",
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Full Name",
+            "description": "Patient display name (synthetic or de-identified only)."
+          },
+          "date_of_birth": {
+            "type": "string",
+            "format": "date",
+            "title": "Date Of Birth",
+            "description": "Date of birth (YYYY-MM-DD, not in the future)."
+          },
+          "gender": {
+            "type": "string",
+            "maxLength": 32,
+            "minLength": 1,
+            "title": "Gender",
+            "description": "Patient gender label."
+          }
+        },
+        "type": "object",
+        "required": [
+          "full_name",
+          "date_of_birth",
+          "gender"
+        ],
+        "title": "PatientCreateRequest",
+        "description": "Payload to create a new synthetic/de-identified patient chart."
+      },
+      "PatientCreateResponse": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "patient_id": {
+            "type": "string",
+            "title": "Patient Id"
+          },
+          "full_name": {
+            "type": "string",
+            "title": "Full Name"
+          },
+          "date_of_birth": {
+            "type": "string",
+            "format": "date",
+            "title": "Date Of Birth"
+          },
+          "gender": {
+            "type": "string",
+            "title": "Gender"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "document_count": {
+            "type": "integer",
+            "title": "Document Count",
+            "default": 0
+          },
+          "synthetic_only_notice": {
+            "type": "string",
+            "title": "Synthetic Only Notice",
+            "default": "Demo & research system \u2014 enter synthetic or de-identified records only."
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "patient_id",
+          "full_name",
+          "date_of_birth",
+          "gender",
+          "created_at"
+        ],
+        "title": "PatientCreateResponse",
+        "description": "Response returned after creating a new patient."
       },
       "PatientDetailResponse": {
         "properties": {

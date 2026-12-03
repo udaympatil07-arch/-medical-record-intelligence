@@ -501,3 +501,77 @@ EVALUATION_RESPONSES: dict[int | str, dict[str, Any]] = {
         },
     },
 }
+
+PATIENT_CREATE_RESPONSES: dict[int | str, dict[str, Any]] = {
+    201: {
+        "description": "Patient chart created cleanly.",
+        "content": {
+            "application/json": {
+                "example": {
+                    "id": 1,
+                    "patient_id": "PAT-1A2B3C4D",
+                    "full_name": "Jordan Patel",
+                    "date_of_birth": "1982-06-15",
+                    "gender": "Female",
+                    "created_at": "2026-12-03T12:00:00Z",
+                    "document_count": 0,
+                    "synthetic_only_notice": "Demo & research system — enter synthetic or de-identified records only.",
+                }
+            }
+        },
+    },
+    409: {
+        "model": ErrorResponse,
+        "description": "Duplicate patient_id.",
+        "content": {
+            "application/json": {
+                "example": {
+                    "error_code": "HTTP_409",
+                    "message": "Patient 'PAT-1A2B3C4D' already exists.",
+                    "details": [],
+                    "timestamp": "2026-12-03T12:00:00Z",
+                }
+            }
+        },
+    },
+    422: COMMON_PATIENT_ERROR_RESPONSES[422],
+}
+
+RESET_RESPONSES: dict[int | str, dict[str, Any]] = {
+    200: {
+        "description": "Database wiped cleanly when ALLOW_RESET=true.",
+        "content": {
+            "application/json": {
+                "example": {
+                    "status": "reset",
+                    "deleted": {
+                        "finding_evidence": 0,
+                        "findings": 0,
+                        "record_provenance": 0,
+                        "allergies": 0,
+                        "diagnoses": 0,
+                        "lab_results": 0,
+                        "medications": 0,
+                        "medical_documents": 0,
+                        "patients": 0,
+                    },
+                    "timestamp": "2026-12-03T12:00:00Z",
+                }
+            }
+        },
+    },
+    403: {
+        "model": ErrorResponse,
+        "description": "Reset endpoint is disabled (ALLOW_RESET=false).",
+        "content": {
+            "application/json": {
+                "example": {
+                    "error_code": "HTTP_403",
+                    "message": "Database reset is disabled. Set ALLOW_RESET=true to enable.",
+                    "details": [],
+                    "timestamp": "2026-12-03T12:00:00Z",
+                }
+            }
+        },
+    },
+}

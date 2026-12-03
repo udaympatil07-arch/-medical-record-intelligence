@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 
 from app.database.connection import get_db
-from app.evaluation.evaluate import evaluate_against_ground_truth
+from app.evaluation.evaluate import evaluate_against_ground_truth, evaluate_in_isolated_db
 from app.schemas.evaluation import (
     DetectedConflictResponse,
     EvaluationReportResponse,
@@ -28,13 +28,20 @@ router = APIRouter()
 def get_evaluation_report(
     run_analysis: bool = Query(
         default=True,
-        description="Whether to run conflict analysis across all patients before scoring.",
+        description="Whether to run conflict analysis across evaluation patients before scoring.",
+    ),
+    isolated: bool = Query(
+        default=True,
+        description="Evaluate in a dedicated isolated in-memory database so the main application database is never modified.",
     ),
     db: Session = Depends(get_db),
 ) -> EvaluationReportResponse:
     """Evaluate conflict engine findings against ground_truth.json."""
     try:
-        report = evaluate_against_ground_truth(db, run_analysis=run_analysis)
+        if isolated:
+            report = evaluate_in_isolated_db(run_analysis=run_analysis)
+        else:
+            report = evaluate_against_ground_truth(db, run_analysis=run_analysis)
     except FileNotFoundError as exc:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,

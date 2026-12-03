@@ -21,6 +21,7 @@ from app.schemas.clinical import (
 )
 from app.schemas.examples import (
     PATIENT_ALLERGIES_RESPONSES,
+    PATIENT_CREATE_RESPONSES,
     PATIENT_DETAIL_RESPONSES,
     PATIENT_DIAGNOSES_RESPONSES,
     PATIENT_FINDINGS_RESPONSES,
@@ -29,11 +30,16 @@ from app.schemas.examples import (
     PATIENT_MEDICATIONS_RESPONSES,
 )
 from app.schemas.patient import (
+    SYNTHETIC_PATIENT_NOTICE,
+    PatientCreateRequest,
+    PatientCreateResponse,
     PatientDetailResponse,
     PatientListResponse,
     PatientSummaryResponse,
 )
 from app.services.patient_service import (
+    DuplicatePatientError,
+    create_patient,
     get_patient_by_id,
     list_patient_allergies,
     list_patient_diagnoses,
@@ -54,6 +60,44 @@ def _require_patient_exists(db: Session, patient_id: str) -> None:
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Patient '{patient_id}' was not found.",
         )
+
+
+@router.post(
+    "",
+    response_model=PatientCreateResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Create a new patient chart (synthetic/de-identified data only)",
+    responses=PATIENT_CREATE_RESPONSES,
+)
+def create_patient_endpoint(
+    payload: PatientCreateRequest,
+    db: Session = Depends(get_db),
+) -> PatientCreateResponse:
+    """Create a new patient record from scratch with strict validation."""
+    try:
+        patient = create_patient(
+            db,
+            patient_id=payload.patient_id,
+            full_name=payload.full_name,
+            date_of_birth=payload.date_of_birth,
+            gender=payload.gender,
+        )
+    except DuplicatePatientError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=str(exc),
+        ) from exc
+
+    return PatientCreateResponse(
+        id=patient.id,
+        patient_id=patient.patient_id,
+        full_name=patient.full_name,
+        date_of_birth=patient.date_of_birth,
+        gender=patient.gender,
+        created_at=patient.created_at,
+        document_count=0,
+        synthetic_only_notice=SYNTHETIC_PATIENT_NOTICE,
+    )
 
 
 @router.get(

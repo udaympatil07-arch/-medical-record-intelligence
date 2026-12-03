@@ -12,12 +12,12 @@ from datetime import datetime, timezone
 import json
 from pathlib import Path
 
-from sqlalchemy import select
-from sqlalchemy.orm import Session, selectinload
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session, selectinload, sessionmaker
 
-from app.database.connection import SessionLocal, create_tables
-from app.database.models import Finding, FindingType
-from app.database.seed import DEFAULT_GROUND_TRUTH_PATH
+from app.database.connection import build_engine, create_tables
+from app.database.models import Finding, FindingType, Patient
+from app.database.seed import DEFAULT_GROUND_TRUTH_PATH, seed_database
 from app.services.conflict_engine import analyze_all_patients
 
 
@@ -160,7 +160,26 @@ def evaluate_against_ground_truth(
         ).all()
     )
     if not run_analysis:
-        patients_evaluated = int(gt_payload.get("total_patients", len({f.patient_id for f in all_findings})))
+        patients_evaluated = int(db.scalar(select(func.count()).select_from(Patient)) or 0)
+
+    if patients_evaluated == 0:
+        return EvaluationReport(
+            evaluated_at=datetime.now(timezone.utc),
+            ground_truth_path=str(ground_truth_path),
+            patients_evaluated=0,
+            total_planted=0,
+            total_detected=0,
+            total_missed=0,
+            total_false_alarms=0,
+            overall_precision=0.0,
+            overall_recall=0.0,
+            overall_f1_score=0.0,
+            detected=(),
+            missed=(),
+            false_alarms=(),
+            normal_variation_results=(),
+            per_type=(),
+        )
 
     findings_by_patient: dict[str, list[Finding]] = {}
     for finding in all_findings:
@@ -349,8 +368,41 @@ def format_evaluation_report(report: EvaluationReport) -> str:
     return "\n".join(lines)
 
 
+def evaluate_in_isolated_db(
+    *,
+    ground_truth_path: Path = DEFAULT_GROUND_TRUTH_PATH,
+    run_analysis: bool = True,
+) -> EvaluationReport:
+    """Run synthetic benchmark evaluation in an isolated in-memory database.
+
+    Never reads from or writes to the application's primary database.
+    """
+    if not ground_truth_path.exists():
+        raise FileNotFoundError(f"Ground truth manifest not found at '{ground_truth_path}'.")
+
+    eval_engine = build_engine("sqlite:///:memory:")
+    eval_session_local = sessionmaker(
+        bind=eval_engine,
+        autoflush=False,
+        autocommit=False,
+        expire_on_commit=False,
+        class_=Session,
+    )
+    try:
+        create_tables(eval_engine)
+        with eval_session_local() as eval_db:
+            seed_database(eval_db, force=True, ground_truth_path=None)
+            return evaluate_against_ground_truth(
+                eval_db,
+                ground_truth_path=ground_truth_path,
+                run_analysis=run_analysis,
+            )
+    finally:
+        eval_engine.dispose()
+
+
 def main() -> None:
-    """CLI entry point to run evaluation against ground_truth.json."""
+    """CLI entry point to run evaluation against ground_truth.json in an isolated DB."""
     parser = argparse.ArgumentParser(
         description="Evaluate conflict detection precision & recall against ground_truth.json."
     )
@@ -363,21 +415,15 @@ def main() -> None:
     parser.add_argument(
         "--no-run-analysis",
         action="store_true",
-        help="Evaluate existing DB findings without re-running the conflict engine.",
+        help="Evaluate seeded ground-truth findings without re-running the conflict engine.",
     )
     args = parser.parse_args()
 
-    create_tables()
-    db = SessionLocal()
-    try:
-        report = evaluate_against_ground_truth(
-            db,
-            ground_truth_path=args.ground_truth_path,
-            run_analysis=not args.no_run_analysis,
-        )
-        print(format_evaluation_report(report))
-    finally:
-        db.close()
+    report = evaluate_in_isolated_db(
+        ground_truth_path=args.ground_truth_path,
+        run_analysis=not args.no_run_analysis,
+    )
+    print(format_evaluation_report(report))
 
 
 if __name__ == "__main__":

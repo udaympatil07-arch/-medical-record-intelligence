@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, datetime, timezone
 from typing import Any, TypeVar
+from uuid import uuid4
 
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session, selectinload
@@ -206,3 +207,33 @@ def list_patient_findings(
         .limit(limit)
     )
     return list(db.scalars(stmt).all()), total
+
+
+class DuplicatePatientError(Exception):
+    """Raised when attempting to create a patient with an existing patient_id."""
+
+
+def create_patient(
+    db: Session,
+    *,
+    patient_id: str | None,
+    full_name: str,
+    date_of_birth: date,
+    gender: str,
+) -> Patient:
+    """Create and persist a new patient record."""
+    resolved_id = (patient_id or "").strip() or f"PAT-{uuid4().hex[:8].upper()}"
+    if patient_exists(db, patient_id=resolved_id):
+        raise DuplicatePatientError(f"Patient '{resolved_id}' already exists.")
+
+    patient = Patient(
+        patient_id=resolved_id,
+        full_name=full_name.strip(),
+        date_of_birth=date_of_birth,
+        gender=gender.strip(),
+        created_at=datetime.now(timezone.utc),
+    )
+    db.add(patient)
+    db.commit()
+    db.refresh(patient)
+    return patient
