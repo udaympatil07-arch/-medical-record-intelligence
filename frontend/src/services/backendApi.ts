@@ -257,7 +257,9 @@ async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
 
 export const backendApi = {
   getBaseLabel(): string {
-    return API_BASE || 'Vite proxy -> http://127.0.0.1:8000';
+    if (API_BASE) return API_BASE;
+    if (import.meta.env.DEV) return 'Vite proxy -> http://127.0.0.1:8000';
+    return typeof window !== 'undefined' ? window.location.origin : 'Same-origin /api';
   },
 
   getHealth(): Promise<BackendHealthResponse> {
