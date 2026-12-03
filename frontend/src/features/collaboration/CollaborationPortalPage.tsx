@@ -17,6 +17,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { SourceMarker } from '@/components/ui/EvidenceTrail';
 import { Checkbox, Input, Select } from '@/components/ui/FormControls';
 import { UncertaintyNotice } from '@/components/ui/StatePanels';
+import { WorkspaceStateGate } from '@/components/ui/WorkspaceStateGate';
 import { Tabs, type TabOption } from '@/components/ui/Tabs';
 import {
   Table,
@@ -31,9 +32,17 @@ import { useToast } from '@/components/ui/Toast';
 
 type CollabTab = 'handover' | 'transfer' | 'portal';
 
-export function CollaborationPortalPage({ onNavigate }: { onNavigate: (route: NavRouteId) => void }) {
+export function CollaborationPortalPage({
+  onNavigate,
+  onOpenAddPatient,
+}: {
+  onNavigate: (route: NavRouteId) => void;
+  onOpenAddPatient?: () => void;
+}) {
   const {
     snapshot,
+    isLoadingBackend,
+    backendError,
     activePatientId,
     setSelectedDocumentId,
     setSelectedFactId,
@@ -44,14 +53,22 @@ export function CollaborationPortalPage({ onNavigate }: { onNavigate: (route: Na
 
   const [activeTab, setActiveTab] = useState<CollabTab>('handover');
   const [excludedFactIds, setExcludedFactIds] = useState<string[]>([]);
-  const [recipientFacility, setRecipientFacility] = useState('Harborview General Inpatient Medicine (Mock)');
-  const [transferReason, setTransferReason] = useState('Acute respiratory & anticoagulation reconciliation transfer (Demo)');
+  const [recipientFacility, setRecipientFacility] = useState('');
+  const [transferReason, setTransferReason] = useState('');
   const [transferMode, setTransferMode] = useState<'emergency' | 'elective'>('emergency');
 
   const patient = snapshot.patients.find((p) => p.id === activePatientId) ?? snapshot.patients[0];
-  const patientFacts = snapshot.facts.filter((f) => f.patientId === patient.id);
-  const patientDocs = snapshot.documents.filter((d) => d.patientId === patient.id);
-  const patientAlerts = snapshot.alerts.filter((a) => a.patientId === patient.id && a.reviewStatus === 'open');
+  const patientFacts = useMemo(
+    () => (patient ? snapshot.facts.filter((f) => f.patientId === patient.id) : []),
+    [patient, snapshot.facts]
+  );
+  const patientDocs = useMemo(
+    () => (patient ? snapshot.documents.filter((d) => d.patientId === patient.id) : []),
+    [patient, snapshot.documents]
+  );
+  const patientAlerts = patient
+    ? snapshot.alerts.filter((a) => a.patientId === patient.id && a.reviewStatus === 'open')
+    : [];
   const docMap = useMemo(() => new Map(patientDocs.map((d) => [d.id, d])), [patientDocs]);
 
   const includedFacts = patientFacts.filter((f) => !excludedFactIds.includes(f.id));
@@ -63,10 +80,11 @@ export function CollaborationPortalPage({ onNavigate }: { onNavigate: (route: Na
   };
 
   const handoverText = useMemo(() => {
+    if (!patient) return '';
     const lines = [
-      `MEDITRACE SOURCE-LINKED CLINICAL HANDOVER PREVIEW (SYNTHETIC DATA ONLY)`,
+      `MEDICAL RECORD INTELLIGENCE — SOURCE-LINKED CLINICAL HANDOVER PREVIEW`,
       `Patient: ${patient.name} | MRN: ${patient.mrn} | DOB: ${patient.dob}`,
-      `Recipient (Preview): ${recipientFacility}`,
+      `Recipient: ${recipientFacility || 'Not specified'}`,
       `---`,
       `Included Facts (${includedFacts.length}):`,
       ...includedFacts.map((f) => {
@@ -79,6 +97,10 @@ export function CollaborationPortalPage({ onNavigate }: { onNavigate: (route: Na
     ];
     return lines.join('\n');
   }, [patient, recipientFacility, includedFacts, docMap, patientAlerts]);
+
+  if (isLoadingBackend || backendError || !patient) {
+    return <WorkspaceStateGate onOpenAddPatient={onOpenAddPatient} onNavigate={onNavigate} />;
+  }
 
   const tabs: TabOption<CollabTab>[] = [
     { id: 'handover', label: 'Smart Clinical Handover', count: includedFacts.length, icon: <Share2 className="h-3.5 w-3.5" /> },
@@ -323,31 +345,37 @@ export function CollaborationPortalPage({ onNavigate }: { onNavigate: (route: Na
               <ShieldCheck className="h-4 w-4 text-[#142B29]" />
             </CardHeader>
             <CardContent className="space-y-4">
-              <div className="space-y-2.5">
-                {snapshot.consentRules.map((rule) => (
-                  <div
-                    key={rule.id}
-                    className="flex items-start justify-between gap-3 rounded-lg border border-[#D9E1DC] bg-[#F9FBF9] p-3"
-                  >
-                    <Checkbox
-                      checked={rule.granted}
-                      onChange={() => {
-                        toggleConsentRule(rule.id);
-                        pushToast({
-                          tone: 'info',
-                          title: 'Consent preference toggled (Local Preview)',
-                          description: `${rule.recipientRole} updated in browser state only.`,
-                        });
-                      }}
-                      label={rule.recipientRole}
-                      description={`${rule.scope} • ${rule.expiryLabel}`}
-                    />
-                    <Badge tone={rule.granted ? 'resolved' : 'uncertain'}>
-                      {rule.granted ? 'Allowed (Demo)' : 'Restricted'}
-                    </Badge>
-                  </div>
-                ))}
-              </div>
+              {snapshot.consentRules.length === 0 ? (
+                <p className="rounded-lg border border-dashed border-[#D9E1DC] bg-[#F9FBF9] p-3 text-xs text-[#64736F]">
+                  No consent policies configured. Server-side consent &amp; OAuth2 enforcement must be connected to persist access policies.
+                </p>
+              ) : (
+                <div className="space-y-2.5">
+                  {snapshot.consentRules.map((rule) => (
+                    <div
+                      key={rule.id}
+                      className="flex items-start justify-between gap-3 rounded-lg border border-[#D9E1DC] bg-[#F9FBF9] p-3"
+                    >
+                      <Checkbox
+                        checked={rule.granted}
+                        onChange={() => {
+                          toggleConsentRule(rule.id);
+                          pushToast({
+                            tone: 'info',
+                            title: 'Consent preference toggled (Local Preview)',
+                            description: `${rule.recipientRole} updated in browser state only.`,
+                          });
+                        }}
+                        label={rule.recipientRole}
+                        description={`${rule.scope} • ${rule.expiryLabel}`}
+                      />
+                      <Badge tone={rule.granted ? 'resolved' : 'uncertain'}>
+                        {rule.granted ? 'Allowed' : 'Restricted'}
+                      </Badge>
+                    </div>
+                  ))}
+                </div>
+              )}
 
               <TableContainer>
                 <Table>

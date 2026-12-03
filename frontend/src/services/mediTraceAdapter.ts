@@ -1,26 +1,11 @@
 import {
-  DETECTIVE_CASES,
-  NEAR_MISS_SCENARIO,
-  SYNTHETIC_ALERTS,
-  SYNTHETIC_AUDIT_EVENTS,
-  SYNTHETIC_BENCHMARKS,
-  SYNTHETIC_CONSENT_RULES,
-  SYNTHETIC_DOCUMENTS,
-  SYNTHETIC_EVOLUTION,
-  SYNTHETIC_FACTS,
-  SYNTHETIC_FOLLOWUPS,
-  SYNTHETIC_IDENTITY_WARNINGS,
-  SYNTHETIC_IMAGING_REPORTS,
-  SYNTHETIC_KNOWLEDGE_REFS,
-  SYNTHETIC_PATIENTS,
-} from '@/data/syntheticFixtures';
-import {
   backendApi,
   type BackendDocumentIngestResponse,
   type BackendDocumentType,
   type BackendEvaluationReportResponse,
   type BackendFinding,
   type BackendFindingType,
+  type BackendPatientSummary,
   type BackendPatientUnifiedSummaryResponse,
   type BackendReferenceCoverageResponse,
 } from '@/services/backendApi';
@@ -63,8 +48,15 @@ export interface MediTraceSnapshot {
   knowledgeRefs: KnowledgeReference[];
   consentRules: ConsentRule[];
   benchmarks: BenchmarkMetricItem[];
-  nearMissScenario: NearMissScenario;
+  nearMissScenario: NearMissScenario | null;
   detectiveCases: DetectiveCase[];
+}
+
+export interface CreatePatientInput {
+  patientId?: string;
+  fullName: string;
+  dateOfBirth: string;
+  gender: string;
 }
 
 export interface UploadDocumentInput {
@@ -73,7 +65,6 @@ export interface UploadDocumentInput {
   documentType: ClinicalDocument['documentType'];
   language: DocumentLanguage;
   versionStatus: DocumentVersionStatus;
-  simulateFailure?: boolean;
   sampleContent?: string;
 }
 
@@ -81,19 +72,20 @@ export interface LiveSnapshotLoadResult {
   snapshot: MediTraceSnapshot;
   isLiveBackend: boolean;
   modeLabel: string;
+  error?: string | null;
   evaluationReport?: BackendEvaluationReportResponse | null;
   referenceCoverage?: BackendReferenceCoverageResponse | null;
 }
 
 /**
- * Integration boundary for MediTrace.
- * Supports both live FastAPI backend HTTP calls and offline synthetic fixture fallback.
+ * Integration boundary connecting the frontend to the FastAPI backend API.
  */
 export interface MediTraceDataAdapter {
   readonly modeLabel: string;
   readonly isLiveBackend: boolean;
   loadInitialSnapshot(): MediTraceSnapshot;
   loadLiveSnapshot(): Promise<LiveSnapshotLoadResult>;
+  createLivePatient(input: CreatePatientInput): Promise<Patient>;
   fetchPatientBundle(patientId: string): Promise<{
     patient: Patient;
     documents: ClinicalDocument[];
@@ -121,11 +113,6 @@ export interface MediTraceDataAdapter {
     facts: ClinicalFact[],
     documents: ClinicalDocument[]
   ): NaturalLanguageSearchResult[];
-  buildSimulatedDocument(input: UploadDocumentInput): {
-    document: ClinicalDocument;
-    extractedFacts: ClinicalFact[];
-    newAlerts: ClinicalAlert[];
-  };
 }
 
 function mapFrontendDocTypeToBackend(docType: ClinicalDocument['documentType']): BackendDocumentType {
@@ -564,25 +551,25 @@ function mapEvaluationToBenchmarks(report: BackendEvaluationReportResponse): Ben
 }
 
 class MediTraceBackendAdapter implements MediTraceDataAdapter {
-  readonly modeLabel = 'Simulated Local Synthetic Fixtures (Fallback)';
-  readonly isLiveBackend = false;
+  readonly modeLabel = 'FastAPI Backend Client';
+  readonly isLiveBackend = true;
 
   loadInitialSnapshot(): MediTraceSnapshot {
     return {
-      patients: structuredClone(SYNTHETIC_PATIENTS),
-      documents: structuredClone(SYNTHETIC_DOCUMENTS),
-      facts: structuredClone(SYNTHETIC_FACTS),
-      imagingReports: structuredClone(SYNTHETIC_IMAGING_REPORTS),
-      alerts: structuredClone(SYNTHETIC_ALERTS),
-      followUps: structuredClone(SYNTHETIC_FOLLOWUPS),
-      identityWarnings: structuredClone(SYNTHETIC_IDENTITY_WARNINGS),
-      evolutionChanges: structuredClone(SYNTHETIC_EVOLUTION),
-      auditEvents: structuredClone(SYNTHETIC_AUDIT_EVENTS),
-      knowledgeRefs: structuredClone(SYNTHETIC_KNOWLEDGE_REFS),
-      consentRules: structuredClone(SYNTHETIC_CONSENT_RULES),
-      benchmarks: structuredClone(SYNTHETIC_BENCHMARKS),
-      nearMissScenario: structuredClone(NEAR_MISS_SCENARIO),
-      detectiveCases: structuredClone(DETECTIVE_CASES),
+      patients: [],
+      documents: [],
+      facts: [],
+      imagingReports: [],
+      alerts: [],
+      followUps: [],
+      identityWarnings: [],
+      evolutionChanges: [],
+      auditEvents: [],
+      knowledgeRefs: [],
+      consentRules: [],
+      benchmarks: [],
+      nearMissScenario: null,
+      detectiveCases: [],
     };
   }
 
@@ -595,20 +582,15 @@ class MediTraceBackendAdapter implements MediTraceDataAdapter {
         backendApi.getReferenceCoverage(),
       ]);
 
-      if (patientList.patients.length === 0) {
-        throw new Error('Backend returned 0 patients.');
-      }
-
-      const settled = await Promise.allSettled(
-        patientList.patients.map((p) => backendApi.getPatientSummary(p.patient_id, 'asc', false))
-      );
+      const settled =
+        patientList.patients.length > 0
+          ? await Promise.allSettled(
+              patientList.patients.map((p) => backendApi.getPatientSummary(p.patient_id, 'asc', false))
+            )
+          : [];
       const summaries = settled
         .filter((r): r is PromiseFulfilledResult<BackendPatientUnifiedSummaryResponse> => r.status === 'fulfilled')
         .map((r) => r.value);
-
-      if (summaries.length === 0) {
-        throw new Error('Backend failed to load patient summaries.');
-      }
 
       const patients: Patient[] = [];
       const documents: ClinicalDocument[] = [];
@@ -639,29 +621,57 @@ class MediTraceBackendAdapter implements MediTraceDataAdapter {
         identityWarnings: [],
         evolutionChanges,
         auditEvents,
-        knowledgeRefs: structuredClone(SYNTHETIC_KNOWLEDGE_REFS),
-        consentRules: structuredClone(SYNTHETIC_CONSENT_RULES),
-        benchmarks: evalReport ? mapEvaluationToBenchmarks(evalReport) : structuredClone(SYNTHETIC_BENCHMARKS),
-        nearMissScenario: structuredClone(NEAR_MISS_SCENARIO),
-        detectiveCases: structuredClone(DETECTIVE_CASES),
+        knowledgeRefs: [],
+        consentRules: [],
+        benchmarks: evalReport ? mapEvaluationToBenchmarks(evalReport) : [],
+        nearMissScenario: null,
+        detectiveCases: [],
       };
 
       return {
         snapshot,
         isLiveBackend: true,
         modeLabel: `Connected to ${health.app_name} v${health.version} (${backendApi.getBaseLabel()})`,
+        error: null,
         evaluationReport: evalReport,
         referenceCoverage: refCoverage,
       };
-    } catch {
+    } catch (err) {
+      const message =
+        err instanceof Error ? err.message : 'Unable to reach the FastAPI backend server.';
       return {
         snapshot: this.loadInitialSnapshot(),
         isLiveBackend: false,
-        modeLabel: 'Offline Synthetic Fixtures (Backend unreachable)',
+        modeLabel: `Backend unreachable (${backendApi.getBaseLabel()})`,
+        error: message,
         evaluationReport: null,
         referenceCoverage: null,
       };
     }
+  }
+
+  async createLivePatient(input: CreatePatientInput): Promise<Patient> {
+    const created: BackendPatientSummary = await backendApi.createPatient({
+      patient_id: input.patientId?.trim() || undefined,
+      full_name: input.fullName.trim(),
+      date_of_birth: input.dateOfBirth,
+      gender: input.gender.trim(),
+    });
+    return {
+      id: created.patient_id,
+      name: created.full_name,
+      mrn: created.patient_id,
+      dob: created.date_of_birth,
+      age: computeAge(created.date_of_birth),
+      sex: created.gender.toLowerCase() === 'female' ? 'Female' : 'Male',
+      primaryFacility: 'User-Created Chart',
+      bloodGroup: 'Not specified',
+      completenessScore: 20,
+      missingDomains: ['Documents', 'Allergy history', 'Recent labs', 'Medications'],
+      summaryHeadline: 'New patient chart — upload clinical documents to begin extraction.',
+      lastUpdated: created.created_at.slice(0, 10),
+      portalConsentEnabled: true,
+    };
   }
 
   async fetchPatientBundle(patientId: string) {
@@ -756,80 +766,6 @@ class MediTraceBackendAdapter implements MediTraceDataAdapter {
         };
       })
       .filter((item): item is NaturalLanguageSearchResult => item !== null);
-  }
-
-  buildSimulatedDocument(input: UploadDocumentInput): {
-    document: ClinicalDocument;
-    extractedFacts: ClinicalFact[];
-    newAlerts: ClinicalAlert[];
-  } {
-    const idSuffix = `${Date.now().toString(36).slice(-4)}`;
-    const docId = `doc-sim-${idSuffix}`;
-    const today = new Date().toISOString().slice(0, 10);
-    const baseText =
-      input.sampleContent?.trim() ||
-      `Simulated extraction for ${input.fileName}. Rx: Ibuprofen 400 mg PRN.`;
-
-    const doc: ClinicalDocument = {
-      id: docId,
-      patientId: input.patientId,
-      title: input.fileName.replace(/\.[^.]+$/, '') || 'Uploaded Clinical Document',
-      documentType: input.documentType,
-      date: today,
-      facility: 'Simulated Local Upload',
-      author: 'Demo User',
-      language: input.language,
-      versionStatus: input.versionStatus,
-      versionLabel: input.versionStatus === 'revised' ? 'v2 Revised (Demo)' : 'v1 Uploaded (Demo)',
-      processingStatus: input.simulateFailure ? 'failed' : 'completed',
-      ocrConfidence: input.simulateFailure ? 0.31 : 0.93,
-      failureReason: input.simulateFailure
-        ? 'Simulated OCR failure: low scan contrast / skewed page.'
-        : undefined,
-      pageCount: 1,
-      pages: [
-        {
-          pageNumber: 1,
-          sectionTitle: 'Simulated Document Page 1',
-          rawText: baseText,
-          highlights: [
-            {
-              id: `hl-${idSuffix}`,
-              text: baseText.slice(0, Math.min(90, baseText.length)),
-              factId: `fact-sim-${idSuffix}`,
-            },
-          ],
-        },
-      ],
-    };
-
-    if (input.simulateFailure) {
-      return { document: doc, extractedFacts: [], newAlerts: [] };
-    }
-
-    const extractedFact: ClinicalFact = {
-      id: `fact-sim-${idSuffix}`,
-      patientId: input.patientId,
-      category: input.documentType === 'Lab Report' ? 'lab' : 'medication',
-      rawWording: baseText.slice(0, 110),
-      normalizedTerm:
-        input.documentType === 'Lab Report'
-          ? 'Simulated Uploaded Lab Observation'
-          : 'Ibuprofen / NSAID Mention (Simulated Upload)',
-      codeSystem: 'Demo Fixture',
-      value: input.documentType === 'Lab Report' ? '4.7 mmol/L (Simulated)' : 'Ibuprofen 400 mg PRN (Simulated)',
-      date: today,
-      documentId: docId,
-      pageNumber: 1,
-      sourceExcerpt: baseText,
-      temporalContext: 'current',
-      diagnosticContext: 'confirmed',
-      extractionStatus: 'extracted',
-      confidenceScore: 0.91,
-      confidenceRationale: 'Simulated frontend fallback upload.',
-    };
-
-    return { document: doc, extractedFacts: [extractedFact], newAlerts: [] };
   }
 }
 

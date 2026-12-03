@@ -13,6 +13,7 @@ import {
   Share2,
   ShieldAlert,
   UserCheck,
+  UserPlus,
   X,
 } from 'lucide-react';
 import { cn } from '@/lib/cn';
@@ -52,6 +53,7 @@ interface AppShellProps {
   patients: ShellPatientSummary[];
   activePatientId: string;
   onSelectPatient: (patientId: string) => void;
+  onOpenAddPatient?: () => void;
   totalOpenAlerts: number;
   isLiveBackend?: boolean;
   backendModeLabel?: string;
@@ -65,9 +67,10 @@ export function AppShell({
   patients,
   activePatientId,
   onSelectPatient,
+  onOpenAddPatient,
   totalOpenAlerts,
   isLiveBackend = false,
-  backendModeLabel = 'Local Synthetic Adapter',
+  backendModeLabel = 'Connecting to FastAPI backend…',
   children,
 }: AppShellProps) {
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
@@ -194,7 +197,7 @@ export function AppShell({
             )}
           />
           <p className="text-[11px] font-semibold text-white">
-            {isLiveBackend ? 'FastAPI Backend Connected' : 'Local Synthetic Adapter'}
+            {isLiveBackend ? 'FastAPI Backend Connected' : 'Backend Disconnected'}
           </p>
         </div>
         <p className="mt-0.5 text-[11px] leading-4 text-[#B5C5C1]">
@@ -228,7 +231,9 @@ export function AppShell({
                 <Activity className="h-4 w-4" aria-hidden="true" />
               </div>
               <div className="flex items-center gap-2.5">
-                <span className="text-base font-bold tracking-tight text-white">MediTrace</span>
+                <span className="text-base font-bold tracking-tight text-white">
+                  Medical Record Intelligence
+                </span>
                 <span className="hidden h-3.5 w-px bg-[#335C58] sm:inline-block" aria-hidden="true" />
                 <span className="hidden text-xs text-[#C2D1CD] xl:inline">
                   Clinical Evidence-Tracing Workspace
@@ -238,11 +243,11 @@ export function AppShell({
 
             <span className="hidden items-center gap-1.5 rounded border border-[#F3D7A4] bg-[#FFF4E0] px-2 py-0.5 text-[11px] font-semibold text-[#7D4A00] md:inline-flex">
               <AlertTriangle className="h-3 w-3 text-[#B26A00]" aria-hidden="true" />
-              Prototype — synthetic data only
+              Synthetic &amp; de-identified only
             </span>
           </div>
 
-          {/* Active patient record context + search shortcut */}
+          {/* Active patient record context + new patient + search shortcut */}
           <div className="flex items-center gap-2.5">
             {patients.length > 0 ? (
               <div className="flex items-center gap-2">
@@ -272,6 +277,20 @@ export function AppShell({
                   </button>
                 ) : null}
               </div>
+            ) : (
+              <span className="hidden text-xs text-[#C2D1CD] sm:inline">No patients yet</span>
+            )}
+
+            {onOpenAddPatient ? (
+              <button
+                type="button"
+                onClick={onOpenAddPatient}
+                title="Create a new patient chart"
+                className="inline-flex items-center gap-1.5 rounded-md border border-[#AFC63E] bg-[#C2D94E] px-2.5 py-1.5 text-xs font-semibold text-[#132321] hover:bg-[#B6CE40] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#C2D94E] cursor-pointer"
+              >
+                <UserPlus className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>New Patient</span>
+              </button>
             ) : null}
 
             <button

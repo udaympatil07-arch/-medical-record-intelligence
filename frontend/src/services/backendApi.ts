@@ -28,6 +28,17 @@ export interface BackendPatientListResponse {
   patients: BackendPatientSummary[];
 }
 
+export interface BackendPatientCreateRequest {
+  patient_id?: string;
+  full_name: string;
+  date_of_birth: string;
+  gender: string;
+}
+
+export interface BackendPatientCreateResponse extends BackendPatientSummary {
+  synthetic_only_notice: string;
+}
+
 export type BackendDocumentType =
   | 'prescription'
   | 'lab_report'
@@ -237,6 +248,13 @@ export const backendApi = {
     const params = new URLSearchParams({ skip: String(skip), limit: String(limit) });
     if (search && search.trim()) params.set('search', search.trim());
     return requestJson<BackendPatientListResponse>(`/api/v1/patients?${params.toString()}`);
+  },
+
+  createPatient(payload: BackendPatientCreateRequest): Promise<BackendPatientCreateResponse> {
+    return requestJson<BackendPatientCreateResponse>('/api/v1/patients', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
   },
 
   getPatientSummary(

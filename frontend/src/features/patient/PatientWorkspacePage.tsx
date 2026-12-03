@@ -22,6 +22,7 @@ import { Dialog } from '@/components/ui/Dialog';
 import { SourceMarker } from '@/components/ui/EvidenceTrail';
 import { Input, Textarea } from '@/components/ui/FormControls';
 import { EmptyState, UncertaintyNotice } from '@/components/ui/StatePanels';
+import { WorkspaceStateGate } from '@/components/ui/WorkspaceStateGate';
 import { Tabs, type TabOption } from '@/components/ui/Tabs';
 import {
   Table,
@@ -45,9 +46,17 @@ type PatientTabId =
   | 'documents'
   | 'audit';
 
-export function PatientWorkspacePage({ onNavigate }: { onNavigate: (route: NavRouteId) => void }) {
+export function PatientWorkspacePage({
+  onNavigate,
+  onOpenAddPatient,
+}: {
+  onNavigate: (route: NavRouteId) => void;
+  onOpenAddPatient?: () => void;
+}) {
   const {
     snapshot,
+    isLoadingBackend,
+    backendError,
     activePatientId,
     setSelectedDocumentId,
     setSelectedFactId,
@@ -59,17 +68,34 @@ export function PatientWorkspacePage({ onNavigate }: { onNavigate: (route: NavRo
   const [activeTab, setActiveTab] = useState<PatientTabId>('timeline');
   const [selectedTimeIndex, setSelectedTimeIndex] = useState<number>(999);
   const [idModalOpen, setIdModalOpen] = useState(false);
-  const [reviewerName, setReviewerName] = useState('Dr. Priya Sharma (Demo Reviewer)');
-  const [idNote, setIdNote] = useState('Verified secondary phone & address match via clinic intake; day/month transposition typo.');
+  const [reviewerName, setReviewerName] = useState('Clinician Reviewer');
+  const [idNote, setIdNote] = useState('Verified patient identifiers manually.');
 
   const patient = snapshot.patients.find((p) => p.id === activePatientId) ?? snapshot.patients[0];
-  const patientDocs = snapshot.documents.filter((d) => d.patientId === patient.id);
-  const patientFacts = snapshot.facts.filter((f) => f.patientId === patient.id);
-  const patientAlerts = snapshot.alerts.filter((a) => a.patientId === patient.id);
-  const patientEvolution = snapshot.evolutionChanges.filter((e) => e.patientId === patient.id);
-  const patientImaging = snapshot.imagingReports.filter((i) => i.patientId === patient.id);
-  const patientAudit = snapshot.auditEvents.filter((a) => a.patientId === patient.id);
-  const identityWarnings = snapshot.identityWarnings.filter((w) => w.patientId === patient.id);
+  const patientDocs = useMemo(
+    () => (patient ? snapshot.documents.filter((d) => d.patientId === patient.id) : []),
+    [patient, snapshot.documents]
+  );
+  const patientFacts = useMemo(
+    () => (patient ? snapshot.facts.filter((f) => f.patientId === patient.id) : []),
+    [patient, snapshot.facts]
+  );
+  const patientAlerts = useMemo(
+    () => (patient ? snapshot.alerts.filter((a) => a.patientId === patient.id) : []),
+    [patient, snapshot.alerts]
+  );
+  const patientEvolution = patient
+    ? snapshot.evolutionChanges.filter((e) => e.patientId === patient.id)
+    : [];
+  const patientImaging = patient
+    ? snapshot.imagingReports.filter((i) => i.patientId === patient.id)
+    : [];
+  const patientAudit = patient
+    ? snapshot.auditEvents.filter((a) => a.patientId === patient.id)
+    : [];
+  const identityWarnings = patient
+    ? snapshot.identityWarnings.filter((w) => w.patientId === patient.id)
+    : [];
   const pendingIdWarning = identityWarnings.find((w) => w.status === 'quarantined_pending_review');
 
   const docMap = useMemo(() => new Map(patientDocs.map((d) => [d.id, d])), [patientDocs]);
@@ -100,7 +126,7 @@ export function PatientWorkspacePage({ onNavigate }: { onNavigate: (route: NavRo
   }, [patientDocs, patientFacts]);
 
   const effectiveTimeIndex = Math.min(selectedTimeIndex, Math.max(0, timeMachineDates.length - 1));
-  const cutoffDate = timeMachineDates[effectiveTimeIndex] ?? patient.lastUpdated;
+  const cutoffDate = timeMachineDates[effectiveTimeIndex] ?? patient?.lastUpdated ?? '';
 
   const factsAsOfCutoff = useMemo(
     () => sortedTimelineFacts.filter((f) => f.date <= cutoffDate),
@@ -111,6 +137,10 @@ export function PatientWorkspacePage({ onNavigate }: { onNavigate: (route: NavRo
     () => patientDocs.filter((d) => d.date <= cutoffDate),
     [patientDocs, cutoffDate]
   );
+
+  if (isLoadingBackend || backendError || !patient) {
+    return <WorkspaceStateGate onOpenAddPatient={onOpenAddPatient} onNavigate={onNavigate} />;
+  }
 
   const openAlerts = patientAlerts.filter((a) => a.reviewStatus === 'open');
 

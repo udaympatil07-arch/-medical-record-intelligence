@@ -10,6 +10,7 @@ import {
 } from 'react';
 import {
   mediTraceAdapter,
+  type CreatePatientInput,
   type MediTraceDataAdapter,
   type MediTraceSnapshot,
   type UploadDocumentInput,
@@ -23,6 +24,7 @@ import type {
   ClinicalDocument,
   ClinicalFact,
   IdentityMismatchWarning,
+  Patient,
   ReviewStatus,
 } from '@/types/clinical';
 
@@ -30,6 +32,7 @@ interface MediTraceContextValue {
   snapshot: MediTraceSnapshot;
   isLiveBackend: boolean;
   isLoadingBackend: boolean;
+  backendError: string | null;
   backendModeLabel: string;
   referenceCoverage: BackendReferenceCoverageResponse | null;
   evaluationReport: BackendEvaluationReportResponse | null;
@@ -51,11 +54,12 @@ interface MediTraceContextValue {
     reviewerName: string,
     note: string
   ) => void;
+  createPatient: (input: CreatePatientInput) => Promise<Patient>;
   uploadDocument: (input: UploadDocumentInput) => Promise<ClinicalDocument>;
-  uploadSimulatedDocument: (input: UploadDocumentInput) => ClinicalDocument;
   retryFailedDocument: (documentId: string) => void;
   triggerMockReEvaluation: (patientId: string, reason: string) => void;
   refreshLiveBenchmarks: (runAnalysis?: boolean) => Promise<void>;
+  retryBackendConnection: () => Promise<void>;
   toggleConsentRule: (ruleId: string) => void;
   recordHandoverPreviewAudit: (patientId: string, recipientLabel: string, factCount: number) => void;
   resetDemoState: () => void;
@@ -95,17 +99,18 @@ export function MediTraceProvider({ children }: { children: ReactNode }) {
   const [snapshot, setSnapshot] = useState<MediTraceSnapshot>(() => mediTraceAdapter.loadInitialSnapshot());
   const [isLiveBackend, setIsLiveBackend] = useState<boolean>(false);
   const [isLoadingBackend, setIsLoadingBackend] = useState<boolean>(true);
+  const [backendError, setBackendError] = useState<string | null>(null);
   const [backendModeLabel, setBackendModeLabel] = useState<string>('Connecting to FastAPI backend…');
   const [referenceCoverage, setReferenceCoverage] =
     useState<BackendReferenceCoverageResponse | null>(null);
   const [evaluationReport, setEvaluationReport] =
     useState<BackendEvaluationReportResponse | null>(null);
-  const [activePatientId, setActivePatientId] = useState<string>('pt-eleanor');
-  const [selectedAlertId, setSelectedAlertId] = useState<string | null>('alert-ev-allergy');
-  const [selectedFactId, setSelectedFactId] = useState<string | null>('fact-ev-allergy-pen');
-  const [selectedDocumentId, setSelectedDocumentId] = useState<string | null>('doc-ev-1');
+  const [activePatientId, setActivePatientId] = useState<string>('');
+  const [selectedAlertId, setSelectedAlertId] = useState<string | null>(null);
+  const [selectedFactId, setSelectedFactId] = useState<string | null>(null);
+  const [selectedDocumentId, setSelectedDocumentId] = useState<string | null>(null);
   const [isReEvaluating, setIsReEvaluating] = useState(false);
-  const [lastReEvaluationLabel, setLastReEvaluationLabel] = useState('Baseline synthetic load');
+  const [lastReEvaluationLabel, setLastReEvaluationLabel] = useState('Awaiting backend connection');
   const hydratedPatientsRef = useRef<Set<string>>(new Set());
 
   const applyLoadedResult = useCallback(
@@ -113,6 +118,7 @@ export function MediTraceProvider({ children }: { children: ReactNode }) {
       hydratedPatientsRef.current.clear();
       setSnapshot(result.snapshot);
       setIsLiveBackend(result.isLiveBackend);
+      setBackendError(result.error ?? null);
       setBackendModeLabel(result.modeLabel);
       setEvaluationReport(result.evaluationReport ?? null);
       setReferenceCoverage(result.referenceCoverage ?? null);
@@ -130,16 +136,31 @@ export function MediTraceProvider({ children }: { children: ReactNode }) {
         setSelectedAlertId(firstAlert?.id ?? null);
         setSelectedFactId(firstFact?.id ?? null);
         setSelectedDocumentId(firstDoc?.id ?? null);
+      } else {
+        setActivePatientId('');
+        setSelectedAlertId(null);
+        setSelectedFactId(null);
+        setSelectedDocumentId(null);
       }
 
       setLastReEvaluationLabel(
         result.isLiveBackend
-          ? `Connected to live FastAPI backend (${nowTimestamp()})`
-          : 'Offline synthetic fixtures (Backend unreachable)'
+          ? `Connected to FastAPI backend (${nowTimestamp()})`
+          : 'Backend unreachable'
       );
     },
     []
   );
+
+  const retryBackendConnection = useCallback(async () => {
+    setIsLoadingBackend(true);
+    try {
+      const result = await mediTraceAdapter.loadLiveSnapshot();
+      applyLoadedResult(result);
+    } finally {
+      setIsLoadingBackend(false);
+    }
+  }, [applyLoadedResult]);
 
   useEffect(() => {
     let cancelled = false;
@@ -411,61 +432,36 @@ export function MediTraceProvider({ children }: { children: ReactNode }) {
     [activePatientId]
   );
 
-  const uploadSimulatedDocument = useCallback(
-    (input: UploadDocumentInput): ClinicalDocument => {
-      const { document, extractedFacts, newAlerts } = mediTraceAdapter.buildSimulatedDocument(input);
-      setSnapshot((prev) => ({
-        ...prev,
-        documents: [document, ...prev.documents],
-        facts: [...extractedFacts, ...prev.facts],
-        alerts: [...newAlerts, ...prev.alerts],
-        evolutionChanges: document.processingStatus === 'completed'
-          ? [
-              {
-                id: `evo-sim-${Date.now().toString(36)}`,
-                patientId: input.patientId,
-                date: document.date,
-                changeType: newAlerts.length > 0 ? 'flagged' : 'added',
-                title: `Simulated Upload: ${document.title}`,
-                afterText: extractedFacts[0]?.rawWording ?? 'Uploaded document indexed (mock).',
-                documentId: document.id,
-                pageNumber: 1,
-              },
-              ...prev.evolutionChanges,
-            ]
-          : prev.evolutionChanges,
-        auditEvents: [
-          {
-            id: `aud-${Date.now().toString(36)}`,
-            patientId: input.patientId,
-            timestamp: nowTimestamp(),
-            actor: 'Demo User (Upload Flow)',
-            eventType: 'document_upload',
-            summary:
-              document.processingStatus === 'failed'
-                ? `Simulated upload failed OCR gate: ${document.title}`
-                : `Uploaded & indexed ${document.title} (Simulated)`,
-            details:
-              newAlerts.length > 0
-                ? `Re-evaluation surfaced ${newAlerts.length} new simulated alert(s).`
-                : 'Document stored in local prototype state.',
-            relatedEntityId: document.id,
-          },
-          ...prev.auditEvents,
-        ],
-      }));
-      if (document.processingStatus === 'completed') {
-        triggerMockReEvaluation(input.patientId, `upload of ${document.title}`);
-      }
-      return document;
-    },
-    [triggerMockReEvaluation]
-  );
+  const createPatient = useCallback(async (input: CreatePatientInput): Promise<Patient> => {
+    const patient = await mediTraceAdapter.createLivePatient(input);
+    hydratedPatientsRef.current.add(patient.id);
+    setSnapshot((prev) => ({
+      ...prev,
+      patients: [patient, ...prev.patients],
+      auditEvents: [
+        {
+          id: `aud-${Date.now().toString(36)}`,
+          patientId: patient.id,
+          timestamp: nowTimestamp(),
+          actor: 'FastAPI Patient Registry',
+          eventType: 'patient_created',
+          summary: `Created patient chart ${patient.name} (${patient.id})`,
+          details: 'Patient record initialized in FastAPI database.',
+        },
+        ...prev.auditEvents,
+      ],
+    }));
+    setActivePatientId(patient.id);
+    setSelectedAlertId(null);
+    setSelectedFactId(null);
+    setSelectedDocumentId(null);
+    return patient;
+  }, []);
 
   const uploadDocument = useCallback(
     async (input: UploadDocumentInput): Promise<ClinicalDocument> => {
-      if (!isLiveBackend || input.simulateFailure) {
-        return uploadSimulatedDocument(input);
+      if (!isLiveBackend) {
+        throw new Error('Cannot upload document: FastAPI backend is not connected.');
       }
 
       setIsReEvaluating(true);
@@ -533,7 +529,7 @@ export function MediTraceProvider({ children }: { children: ReactNode }) {
         setIsReEvaluating(false);
       }
     },
-    [isLiveBackend, uploadSimulatedDocument]
+    [isLiveBackend]
   );
 
   const refreshLiveBenchmarks = useCallback(
@@ -644,31 +640,15 @@ export function MediTraceProvider({ children }: { children: ReactNode }) {
   );
 
   const resetDemoState = useCallback(() => {
-    if (isLiveBackend) {
-      setIsLoadingBackend(true);
-      mediTraceAdapter
-        .loadLiveSnapshot()
-        .then((result) => {
-          applyLoadedResult(result);
-        })
-        .finally(() => {
-          setIsLoadingBackend(false);
-        });
-      return;
-    }
-    setSnapshot(mediTraceAdapter.loadInitialSnapshot());
-    setActivePatientId('pt-eleanor');
-    setSelectedAlertId('alert-ev-allergy');
-    setSelectedFactId('fact-ev-allergy-pen');
-    setSelectedDocumentId('doc-ev-1');
-    setLastReEvaluationLabel('Reset to initial synthetic fixtures');
-  }, [applyLoadedResult, isLiveBackend]);
+    void retryBackendConnection();
+  }, [retryBackendConnection]);
 
   const value = useMemo<MediTraceContextValue>(
     () => ({
       snapshot,
       isLiveBackend,
       isLoadingBackend,
+      backendError,
       backendModeLabel,
       referenceCoverage,
       evaluationReport,
@@ -685,11 +665,12 @@ export function MediTraceProvider({ children }: { children: ReactNode }) {
       reviewAlert,
       correctFact,
       resolveIdentityWarning,
+      createPatient,
       uploadDocument,
-      uploadSimulatedDocument,
       retryFailedDocument,
       triggerMockReEvaluation,
       refreshLiveBenchmarks,
+      retryBackendConnection,
       toggleConsentRule,
       recordHandoverPreviewAudit,
       resetDemoState,
@@ -698,6 +679,7 @@ export function MediTraceProvider({ children }: { children: ReactNode }) {
       snapshot,
       isLiveBackend,
       isLoadingBackend,
+      backendError,
       backendModeLabel,
       referenceCoverage,
       evaluationReport,
@@ -710,11 +692,12 @@ export function MediTraceProvider({ children }: { children: ReactNode }) {
       reviewAlert,
       correctFact,
       resolveIdentityWarning,
+      createPatient,
       uploadDocument,
-      uploadSimulatedDocument,
       retryFailedDocument,
       triggerMockReEvaluation,
       refreshLiveBenchmarks,
+      retryBackendConnection,
       toggleConsentRule,
       recordHandoverPreviewAudit,
       resetDemoState,

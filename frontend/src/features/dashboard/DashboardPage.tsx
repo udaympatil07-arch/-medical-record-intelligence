@@ -15,17 +15,21 @@ import { Button } from '@/components/ui/Button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/Card';
 import { EvidenceTrail, SourceMarker } from '@/components/ui/EvidenceTrail';
 import { ProcessingState, UncertaintyNotice } from '@/components/ui/StatePanels';
+import { WorkspaceStateGate } from '@/components/ui/WorkspaceStateGate';
 import { useToast } from '@/components/ui/Toast';
 import { getReviewStatusLabel } from '@/services/mediTraceAdapter';
 import { cn } from '@/lib/cn';
 
 interface DashboardPageProps {
   onNavigate: (route: NavRouteId) => void;
+  onOpenAddPatient?: () => void;
 }
 
-export function DashboardPage({ onNavigate }: DashboardPageProps) {
+export function DashboardPage({ onNavigate, onOpenAddPatient }: DashboardPageProps) {
   const {
     snapshot,
+    isLoadingBackend,
+    backendError,
     activePatientId,
     setActivePatientId,
     setSelectedAlertId,
@@ -38,6 +42,24 @@ export function DashboardPage({ onNavigate }: DashboardPageProps) {
     resetDemoState,
   } = useMediTrace();
   const { pushToast } = useToast();
+
+  if (isLoadingBackend || backendError || snapshot.patients.length === 0) {
+    return (
+      <div className="space-y-5">
+        <div className="flex flex-wrap items-end justify-between gap-4 border-b border-[#D9E1DC] pb-4">
+          <div>
+            <p className="font-mono text-[11px] font-medium uppercase tracking-wider text-[#142B29]">
+              Medical Record Intelligence • Live Review Desk
+            </p>
+            <h1 className="mt-1 text-2xl font-bold tracking-tight text-[#142B29]">
+              Clinical Record Review Overview
+            </h1>
+          </div>
+        </div>
+        <WorkspaceStateGate onOpenAddPatient={onOpenAddPatient} onNavigate={onNavigate} />
+      </div>
+    );
+  }
 
   const activePatient = snapshot.patients.find((p) => p.id === activePatientId) ?? snapshot.patients[0];
   const activePatientDocs = snapshot.documents.filter((d) => d.patientId === activePatient.id);
@@ -84,7 +106,7 @@ export function DashboardPage({ onNavigate }: DashboardPageProps) {
       <div className="flex flex-wrap items-end justify-between gap-4 border-b border-[#D9E1DC] pb-4">
         <div>
           <p className="font-mono text-[11px] font-medium uppercase tracking-wider text-[#142B29]">
-            Evidence-First Review Desk • {snapshot.patients.length} Synthetic Charts • {snapshot.documents.length} Documents • {openAlerts.length} Open Review Items
+            Evidence-First Review Desk • {snapshot.patients.length} Charts • {snapshot.documents.length} Documents • {openAlerts.length} Open Review Items
           </p>
           <h1 className="mt-1 text-2xl font-bold tracking-tight text-[#142B29]">
             Clinical Record Review Overview
@@ -95,11 +117,11 @@ export function DashboardPage({ onNavigate }: DashboardPageProps) {
             variant="secondary"
             size="sm"
             onClick={() => {
-              triggerMockReEvaluation(activePatientId, 'manual overview check');
+              triggerMockReEvaluation(activePatient.id, 'manual overview check');
               pushToast({
                 tone: 'info',
-                title: 'Simulated re-evaluation started',
-                description: 'Re-checking active chart against synthetic reconciliation fixtures.',
+                title: 'Conflict analysis started',
+                description: 'Re-checking active chart via FastAPI conflict engine.',
               });
             }}
             icon={<RefreshCw className={cn('h-3.5 w-3.5', isReEvaluating && 'animate-spin')} />}
@@ -113,13 +135,13 @@ export function DashboardPage({ onNavigate }: DashboardPageProps) {
               resetDemoState();
               pushToast({
                 tone: 'success',
-                title: 'Synthetic fixtures restored',
-                description: 'All alerts, corrections, and uploads reset to baseline.',
+                title: 'Workspace refreshed',
+                description: 'Reloaded patient records and findings from FastAPI.',
               });
             }}
             icon={<RotateCcw className="h-3.5 w-3.5" />}
           >
-            Reset demo
+            Refresh
           </Button>
           <Button
             variant="primary"
@@ -134,9 +156,9 @@ export function DashboardPage({ onNavigate }: DashboardPageProps) {
 
       {isReEvaluating ? (
         <ProcessingState
-          title="Running Simulated Context-Aware Reconciliation…"
+          title="Running Conflict & Allergy Reconciliation…"
           progress={72}
-          stepLabel={`Re-checking timeline, unit conversions, and allergy/drug links (${lastReEvaluationLabel})`}
+          stepLabel={`Analyzing normalized medications, labs, and allergy links (${lastReEvaluationLabel})`}
         />
       ) : null}
 
@@ -150,7 +172,7 @@ export function DashboardPage({ onNavigate }: DashboardPageProps) {
                   <span className="text-[11px] font-semibold uppercase tracking-wider text-[#64736F]">
                     Active Patient Focus
                   </span>
-                  <Badge tone="teal">Synthetic Chart</Badge>
+                  <Badge tone="teal">Active Chart</Badge>
                   {activeIdWarning ? (
                     <Badge tone="high" showDefaultIcon>
                       Quarantined ID Mismatch

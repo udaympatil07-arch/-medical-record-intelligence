@@ -19,9 +19,11 @@ import { Dialog } from '@/components/ui/Dialog';
 import { EvidenceTrail, SourceMarker } from '@/components/ui/EvidenceTrail';
 import { Input, Select, Textarea } from '@/components/ui/FormControls';
 import { EmptyState, UncertaintyNotice } from '@/components/ui/StatePanels';
+import { WorkspaceStateGate } from '@/components/ui/WorkspaceStateGate';
 import { Tabs, type TabOption } from '@/components/ui/Tabs';
 import { useToast } from '@/components/ui/Toast';
 import { PatientKnowledgeGraph } from '@/features/evidence/PatientKnowledgeGraph';
+import type { NavRouteId } from '@/components/layout/AppShell';
 import { getReviewStatusLabel } from '@/services/mediTraceAdapter';
 import type { ClinicalDocument, ReviewStatus } from '@/types/clinical';
 
@@ -44,9 +46,17 @@ function renderHighlightedPassage(text: string, targets: string[]): ReactNode {
   );
 }
 
-export function EvidenceAuditPage() {
+export function EvidenceAuditPage({
+  onNavigate,
+  onOpenAddPatient,
+}: {
+  onNavigate?: (route: NavRouteId) => void;
+  onOpenAddPatient?: () => void;
+}) {
   const {
     snapshot,
+    isLoadingBackend,
+    backendError,
     activePatientId,
     selectedDocumentId,
     setSelectedDocumentId,
@@ -69,13 +79,16 @@ export function EvidenceAuditPage() {
   const [correctModalOpen, setCorrectModalOpen] = useState(false);
   const [correctedValueInput, setCorrectedValueInput] = useState('');
   const [correctionReason, setCorrectionReason] = useState('');
-  const [reviewerName, setReviewerName] = useState('Dr. Priya Sharma (Demo Clinician)');
+  const [reviewerName, setReviewerName] = useState('Clinician Reviewer');
 
   const patient = snapshot.patients.find((p) => p.id === activePatientId) ?? snapshot.patients[0];
-  const patientDocs = snapshot.documents.filter((d) => d.patientId === patient.id);
-  const patientFacts = snapshot.facts.filter((f) => f.patientId === patient.id);
-  const patientAlerts = snapshot.alerts.filter((a) => a.patientId === patient.id);
-  const patientAudit = snapshot.auditEvents.filter((a) => a.patientId === patient.id);
+  const patientDocs = patient ? snapshot.documents.filter((d) => d.patientId === patient.id) : [];
+  const patientFacts = patient ? snapshot.facts.filter((f) => f.patientId === patient.id) : [];
+  const patientAlerts = patient ? snapshot.alerts.filter((a) => a.patientId === patient.id) : [];
+  const patientAudit = useMemo(
+    () => (patient ? snapshot.auditEvents.filter((a) => a.patientId === patient.id) : []),
+    [patient, snapshot.auditEvents]
+  );
 
   const activeDoc: ClinicalDocument | undefined =
     patientDocs.find((d) => d.id === selectedDocumentId) ?? patientDocs[0];
@@ -118,6 +131,10 @@ export function EvidenceAuditPage() {
       return true;
     });
   }, [patientAudit, auditTypeFilter, auditDocFilter]);
+
+  if (isLoadingBackend || backendError || !patient) {
+    return <WorkspaceStateGate onOpenAddPatient={onOpenAddPatient} onNavigate={onNavigate} />;
+  }
 
   const openCorrectionModal = (factId: string) => {
     const f = patientFacts.find((item) => item.id === factId);

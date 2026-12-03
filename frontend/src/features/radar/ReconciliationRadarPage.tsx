@@ -20,6 +20,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { EvidenceTrail, SourceMarker } from '@/components/ui/EvidenceTrail';
 import { Select, Textarea } from '@/components/ui/FormControls';
 import { EmptyState, ProcessingState, UncertaintyNotice } from '@/components/ui/StatePanels';
+import { WorkspaceStateGate } from '@/components/ui/WorkspaceStateGate';
 import { Tabs, type TabOption } from '@/components/ui/Tabs';
 import { useToast } from '@/components/ui/Toast';
 import { getReviewStatusLabel } from '@/services/mediTraceAdapter';
@@ -54,9 +55,17 @@ function highlightExactExcerpt(pageText: string, excerpt: string): ReactNode {
   );
 }
 
-export function ReconciliationRadarPage({ onNavigate }: { onNavigate: (route: NavRouteId) => void }) {
+export function ReconciliationRadarPage({
+  onNavigate,
+  onOpenAddPatient,
+}: {
+  onNavigate: (route: NavRouteId) => void;
+  onOpenAddPatient?: () => void;
+}) {
   const {
     snapshot,
+    isLoadingBackend,
+    backendError,
     activePatientId,
     setActivePatientId,
     selectedAlertId,
@@ -81,12 +90,12 @@ export function ReconciliationRadarPage({ onNavigate }: { onNavigate: (route: Na
 
   const visibleAlerts = useMemo(() => {
     return snapshot.alerts.filter((a) => {
-      if (scope === 'active' && a.patientId !== activePatient.id) return false;
+      if (scope === 'active' && a.patientId !== (activePatient?.id ?? '')) return false;
       if (typeFilter !== 'all' && a.type !== typeFilter) return false;
       if (statusFilter !== 'all' && a.reviewStatus !== statusFilter) return false;
       return true;
     });
-  }, [snapshot.alerts, scope, activePatient.id, typeFilter, statusFilter]);
+  }, [snapshot.alerts, scope, activePatient?.id, typeFilter, statusFilter]);
 
   const inspectedAlert =
     visibleAlerts.find((a) => a.id === selectedAlertId) ?? visibleAlerts[0] ?? null;
@@ -126,6 +135,10 @@ export function ReconciliationRadarPage({ onNavigate }: { onNavigate: (route: Na
       .filter((f) => inspectedAlert.relatedFactIds.includes(f.id))
       .sort((a, b) => a.date.localeCompare(b.date));
   }, [inspectedAlert, snapshot.facts]);
+
+  if (isLoadingBackend || backendError || !activePatient) {
+    return <WorkspaceStateGate onOpenAddPatient={onOpenAddPatient} onNavigate={onNavigate} />;
+  }
 
   const focusedRef =
     inspectedAlert?.evidenceRefs[focusedRefIdx] ?? inspectedAlert?.evidenceRefs[0] ?? null;

@@ -204,6 +204,7 @@ export interface AuditEvent {
   timestamp: string;
   actor: string;
   eventType:
+    | 'patient_created'
     | 'review_decision'
     | 'fact_correction'
     | 'document_upload'

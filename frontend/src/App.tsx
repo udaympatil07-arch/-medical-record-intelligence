@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { AppShell, type NavRouteId, type ShellPatientSummary } from '@/components/layout/AppShell';
+import { AddPatientDialog } from '@/components/ui/AddPatientDialog';
 import { ToastProvider } from '@/components/ui/Toast';
 import { MediTraceProvider, useMediTrace } from '@/context/MediTraceContext';
 import { LandingPage } from '@/features/landing/LandingPage';
@@ -16,6 +17,7 @@ import { BenchmarksPage } from '@/features/benchmarks/BenchmarksPage';
 function MediTraceAppContent() {
   const [showLanding, setShowLanding] = useState(true);
   const [activeRoute, setActiveRoute] = useState<NavRouteId>('dashboard');
+  const [addPatientOpen, setAddPatientOpen] = useState(false);
   const { snapshot, activePatientId, setActivePatientId, isLiveBackend, backendModeLabel } =
     useMediTrace();
 
@@ -48,31 +50,55 @@ function MediTraceAppContent() {
     return <LandingPage onOpenApp={handleOpenApp} />;
   }
 
+  const openAddPatient = () => setAddPatientOpen(true);
+
   return (
-    <AppShell
-      activeRoute={activeRoute}
-      onNavigate={setActiveRoute}
-      onReturnToLanding={() => {
-        setShowLanding(true);
-        window.scrollTo({ top: 0, behavior: 'auto' });
-      }}
-      patients={shellPatients}
-      activePatientId={activePatientId}
-      onSelectPatient={setActivePatientId}
-      totalOpenAlerts={totalOpenAlerts}
-      isLiveBackend={isLiveBackend}
-      backendModeLabel={backendModeLabel}
-    >
-      {activeRoute === 'dashboard' ? <DashboardPage onNavigate={setActiveRoute} /> : null}
-      {activeRoute === 'patient' ? <PatientWorkspacePage onNavigate={setActiveRoute} /> : null}
-      {activeRoute === 'upload' ? <UploadPage onNavigate={setActiveRoute} /> : null}
-      {activeRoute === 'library' ? <LibrarySearchPage onNavigate={setActiveRoute} /> : null}
-      {activeRoute === 'radar' ? <ReconciliationRadarPage onNavigate={setActiveRoute} /> : null}
-      {activeRoute === 'evidence' ? <EvidenceAuditPage /> : null}
-      {activeRoute === 'collaboration' ? <CollaborationPortalPage onNavigate={setActiveRoute} /> : null}
-      {activeRoute === 'scenarios' ? <ScenariosPage onNavigate={setActiveRoute} /> : null}
-      {activeRoute === 'benchmarks' ? <BenchmarksPage /> : null}
-    </AppShell>
+    <>
+      <AppShell
+        activeRoute={activeRoute}
+        onNavigate={setActiveRoute}
+        onReturnToLanding={() => {
+          setShowLanding(true);
+          window.scrollTo({ top: 0, behavior: 'auto' });
+        }}
+        patients={shellPatients}
+        activePatientId={activePatientId}
+        onSelectPatient={setActivePatientId}
+        onOpenAddPatient={openAddPatient}
+        totalOpenAlerts={totalOpenAlerts}
+        isLiveBackend={isLiveBackend}
+        backendModeLabel={backendModeLabel}
+      >
+        {activeRoute === 'dashboard' ? (
+          <DashboardPage onNavigate={setActiveRoute} onOpenAddPatient={openAddPatient} />
+        ) : null}
+        {activeRoute === 'patient' ? (
+          <PatientWorkspacePage onNavigate={setActiveRoute} onOpenAddPatient={openAddPatient} />
+        ) : null}
+        {activeRoute === 'upload' ? (
+          <UploadPage onNavigate={setActiveRoute} onOpenAddPatient={openAddPatient} />
+        ) : null}
+        {activeRoute === 'library' ? (
+          <LibrarySearchPage onNavigate={setActiveRoute} onOpenAddPatient={openAddPatient} />
+        ) : null}
+        {activeRoute === 'radar' ? (
+          <ReconciliationRadarPage onNavigate={setActiveRoute} onOpenAddPatient={openAddPatient} />
+        ) : null}
+        {activeRoute === 'evidence' ? (
+          <EvidenceAuditPage onNavigate={setActiveRoute} onOpenAddPatient={openAddPatient} />
+        ) : null}
+        {activeRoute === 'collaboration' ? (
+          <CollaborationPortalPage onNavigate={setActiveRoute} onOpenAddPatient={openAddPatient} />
+        ) : null}
+        {activeRoute === 'scenarios' ? <ScenariosPage onNavigate={setActiveRoute} /> : null}
+        {activeRoute === 'benchmarks' ? <BenchmarksPage /> : null}
+      </AppShell>
+
+      <AddPatientDialog
+        open={addPatientOpen}
+        onClose={() => setAddPatientOpen(false)}
+      />
+    </>
   );
 }
 

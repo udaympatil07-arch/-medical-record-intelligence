@@ -16,6 +16,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { SourceMarker } from '@/components/ui/EvidenceTrail';
 import { Input, Select } from '@/components/ui/FormControls';
 import { EmptyState, UncertaintyNotice } from '@/components/ui/StatePanels';
+import { WorkspaceStateGate } from '@/components/ui/WorkspaceStateGate';
 import {
   Table,
   TableBody,
@@ -44,9 +45,17 @@ const sampleQueries = [
   'potassium',
 ];
 
-export function LibrarySearchPage({ onNavigate }: { onNavigate: (route: NavRouteId) => void }) {
+export function LibrarySearchPage({
+  onNavigate,
+  onOpenAddPatient,
+}: {
+  onNavigate: (route: NavRouteId) => void;
+  onOpenAddPatient?: () => void;
+}) {
   const {
     snapshot,
+    isLoadingBackend,
+    backendError,
     activePatientId,
     setActivePatientId,
     setSelectedDocumentId,
@@ -55,7 +64,7 @@ export function LibrarySearchPage({ onNavigate }: { onNavigate: (route: NavRoute
   } = useMediTrace();
   const { pushToast } = useToast();
 
-  const [nlQuery, setNlQuery] = useState('kidney function creatinine');
+  const [nlQuery, setNlQuery] = useState('');
   const [scope, setScope] = useState<'active' | 'all'>('all');
   const [docSearch, setDocSearch] = useState('');
   const [langFilter, setLangFilter] = useState<string>('all');
@@ -85,6 +94,10 @@ export function LibrarySearchPage({ onNavigate }: { onNavigate: (route: NavRoute
       );
     });
   }, [snapshot.documents, scope, activePatientId, langFilter, versionFilter, docSearch]);
+
+  if (isLoadingBackend || backendError || snapshot.patients.length === 0) {
+    return <WorkspaceStateGate onOpenAddPatient={onOpenAddPatient} onNavigate={onNavigate} />;
+  }
 
   return (
     <div className="space-y-5">

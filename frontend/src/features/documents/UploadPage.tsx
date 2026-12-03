@@ -1,10 +1,9 @@
 import { useState, type DragEvent } from 'react';
 import {
-  AlertOctagon,
   CheckCircle2,
   FilePlus2,
   FileUp,
-  Sparkles,
+  Send,
   Trash2,
 } from 'lucide-react';
 import { useMediTrace } from '@/context/MediTraceContext';
@@ -14,6 +13,7 @@ import { Button } from '@/components/ui/Button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/Card';
 import { Input, Select, Textarea } from '@/components/ui/FormControls';
 import { ErrorState, ProcessingState, UncertaintyNotice } from '@/components/ui/StatePanels';
+import { WorkspaceStateGate } from '@/components/ui/WorkspaceStateGate';
 import { useToast } from '@/components/ui/Toast';
 import type { ClinicalDocument, DocumentLanguage, DocumentVersionStatus } from '@/types/clinical';
 import { cn } from '@/lib/cn';
@@ -25,21 +25,26 @@ interface QueuedFileItem {
   status: 'queued' | 'processing' | 'completed' | 'failed';
   progress: number;
   stepText: string;
-  simulateFailure: boolean;
   errorText?: string;
   createdDocId?: string;
 }
 
 const ALLOWED_EXT = ['.pdf', '.png', '.jpg', '.jpeg', '.txt'];
 
-export function UploadPage({ onNavigate }: { onNavigate: (route: NavRouteId) => void }) {
+export function UploadPage({
+  onNavigate,
+  onOpenAddPatient,
+}: {
+  onNavigate: (route: NavRouteId) => void;
+  onOpenAddPatient?: () => void;
+}) {
   const {
     snapshot,
-    isLiveBackend,
+    isLoadingBackend,
+    backendError,
     activePatientId,
     setActivePatientId,
     uploadDocument,
-    uploadSimulatedDocument,
     retryFailedDocument,
   } = useMediTrace();
   const { pushToast } = useToast();
@@ -47,19 +52,42 @@ export function UploadPage({ onNavigate }: { onNavigate: (route: NavRouteId) => 
   const [documentType, setDocumentType] = useState<ClinicalDocument['documentType']>('Clinic Note');
   const [language, setLanguage] = useState<DocumentLanguage>('English');
   const [versionStatus, setVersionStatus] = useState<DocumentVersionStatus>('original');
-  const [sampleText, setSampleText] = useState(
-    'Follow-up clinic note: Patient reports taking OTC Ibuprofen 400 mg PRN for knee soreness. Repeat serum potassium 4.6 mmol/L.'
-  );
+  const [sampleText, setSampleText] = useState('');
   const [isDragging, setIsDragging] = useState(false);
   const [validationError, setValidationError] = useState<string | null>(null);
   const [queue, setQueue] = useState<QueuedFileItem[]>([]);
 
   const failedLibraryDocs = snapshot.documents.filter((d) => d.processingStatus === 'failed');
 
+  if (isLoadingBackend || backendError || snapshot.patients.length === 0) {
+    return (
+      <div className="space-y-5">
+        <div className="flex flex-wrap items-end justify-between gap-4 border-b border-[#D9E1DC] pb-4">
+          <div>
+            <p className="font-mono text-[11px] font-medium uppercase tracking-wider text-[#142B29]">
+              Document Ingestion Pipeline
+            </p>
+            <h1 className="mt-1 text-2xl font-bold tracking-tight text-[#142B29]">
+              Upload &amp; Process Medical Records
+            </h1>
+          </div>
+        </div>
+        <WorkspaceStateGate onOpenAddPatient={onOpenAddPatient} onNavigate={onNavigate} />
+      </div>
+    );
+  }
+
+  const targetPatientId = activePatientId || snapshot.patients[0]?.id || '';
+
   const enqueueFiles = (
-    files: { name: string; sizeBytes: number; simulateFailure?: boolean; textContent?: string }[]
+    files: { name: string; sizeBytes: number; textContent?: string }[]
   ) => {
     setValidationError(null);
+    if (!targetPatientId) {
+      setValidationError('Please select or create a patient chart first.');
+      return;
+    }
+
     const validItems: (QueuedFileItem & { textContent?: string })[] = [];
 
     for (const f of files) {
@@ -70,174 +98,106 @@ export function UploadPage({ onNavigate }: { onNavigate: (route: NavRouteId) => 
         continue;
       }
       if (f.sizeBytes > 25 * 1024 * 1024) {
-        setValidationError(`File "${f.name}" exceeds 25 MB prototype limit.`);
+        setValidationError(`File "${f.name}" exceeds 25 MB upload limit.`);
+        continue;
+      }
+      const payloadText = f.textContent?.trim() || sampleText.trim();
+      if (!payloadText) {
+        setValidationError(
+          `Provide clinical text in the text box below (or upload a .txt file) for "${f.name}".`
+        );
         continue;
       }
       validItems.push({
         localId: `q-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
         fileName: f.name,
-        sizeLabel: `${Math.max(12, Math.round(f.sizeBytes / 1024))} KB`,
+        sizeLabel: `${Math.max(1, Math.round(f.sizeBytes / 1024))} KB`,
         status: 'queued',
         progress: 10,
-        stepText: isLiveBackend && !f.simulateFailure
-          ? 'Queued for FastAPI /api/v1/patients/{id}/documents ingestion'
-          : 'Queued for simulated OCR & schema extraction',
-        simulateFailure: Boolean(f.simulateFailure),
-        textContent: f.textContent,
+        stepText: 'Queued for FastAPI /api/v1/patients/{id}/documents ingestion',
+        textContent: payloadText,
       });
     }
 
     if (validItems.length === 0) return;
     setQueue((prev) => [...validItems, ...prev]);
 
-    const liveItems = validItems.filter((item) => isLiveBackend && !item.simulateFailure);
-    const simulatedItems = validItems.filter((item) => !isLiveBackend || item.simulateFailure);
-
-    if (liveItems.length > 0) {
-      void (async () => {
-        for (const item of liveItems) {
-          setQueue((prev) =>
-            prev.map((q) =>
-              q.localId === item.localId
-                ? {
-                    ...q,
-                    status: 'processing',
-                    progress: 45,
-                    stepText: 'Extracting clinical facts & running conflict detection via FastAPI…',
-                  }
-                : q
-            )
-          );
-          try {
-            const created = await uploadDocument({
-              patientId: activePatientId,
-              fileName: item.fileName,
-              documentType,
-              language,
-              versionStatus,
-              simulateFailure: false,
-              sampleContent: item.textContent?.trim() ? item.textContent : sampleText,
-            });
-
-            setQueue((prev) =>
-              prev.map((q) =>
-                q.localId === item.localId
-                  ? {
-                      ...q,
-                      status: created.processingStatus === 'failed' ? 'failed' : 'completed',
-                      progress: 100,
-                      stepText:
-                        created.processingStatus === 'failed'
-                          ? 'Backend extraction reported failure'
-                          : 'Ingested, normalized & analyzed via FastAPI',
-                      errorText: created.failureReason,
-                      createdDocId: created.id,
-                    }
-                  : q
-              )
-            );
-
-            pushToast({
-              tone: created.processingStatus === 'failed' ? 'error' : 'success',
-              title:
-                created.processingStatus === 'failed'
-                  ? `Backend ingest failed: ${item.fileName}`
-                  : `Live extraction completed: ${item.fileName}`,
-              description:
-                created.processingStatus === 'failed'
-                  ? created.failureReason ?? 'Check clinical document text payload.'
-                  : 'Document saved to backend database and conflict findings refreshed.',
-            });
-          } catch (err) {
-            const message = err instanceof Error ? err.message : 'Backend ingest request failed';
-            setQueue((prev) =>
-              prev.map((q) =>
-                q.localId === item.localId
-                  ? {
-                      ...q,
-                      status: 'failed',
-                      progress: 100,
-                      stepText: 'FastAPI ingestion request failed',
-                      errorText: message,
-                    }
-                  : q
-              )
-            );
-            pushToast({
-              tone: 'error',
-              title: `Upload failed: ${item.fileName}`,
-              description: message,
-            });
-          }
-        }
-      })();
-    }
-
-    simulatedItems.forEach((item, index) => {
-
-      const startDelay = 250 + index * 300;
-      window.setTimeout(() => {
-        setQueue((prev) =>
-          prev.map((q) =>
-            q.localId === item.localId
-              ? { ...q, status: 'processing', progress: 48, stepText: 'Simulated PyMuPDF / Tesseract OCR pass…' }
-              : q
-          )
-        );
-      }, startDelay);
-
-      window.setTimeout(() => {
-        setQueue((prev) =>
-          prev.map((q) =>
-            q.localId === item.localId
-              ? { ...q, progress: 82, stepText: 'Schema-constrained clinical fact extraction & reconciliation…' }
-              : q
-          )
-        );
-      }, startDelay + 550);
-
-      window.setTimeout(() => {
-        const created = uploadSimulatedDocument({
-          patientId: activePatientId,
-          fileName: item.fileName,
-          documentType,
-          language,
-          versionStatus,
-          simulateFailure: item.simulateFailure,
-          sampleContent: item.textContent?.trim() ? item.textContent : sampleText,
-        });
-
+    void (async () => {
+      for (const item of validItems) {
         setQueue((prev) =>
           prev.map((q) =>
             q.localId === item.localId
               ? {
                   ...q,
-                  status: created.processingStatus === 'failed' ? 'failed' : 'completed',
-                  progress: 100,
-                  stepText:
-                    created.processingStatus === 'failed'
-                      ? 'OCR confidence below threshold (31%)'
-                      : 'Completed (Simulated) & added to patient record',
-                  errorText: created.failureReason,
-                  createdDocId: created.id,
+                  status: 'processing',
+                  progress: 45,
+                  stepText: 'Extracting clinical facts & running conflict detection via FastAPI…',
                 }
               : q
           )
         );
+        try {
+          const created = await uploadDocument({
+            patientId: targetPatientId,
+            fileName: item.fileName,
+            documentType,
+            language,
+            versionStatus,
+            sampleContent: item.textContent,
+          });
 
-        pushToast({
-          tone: created.processingStatus === 'failed' ? 'error' : 'success',
-          title:
-            created.processingStatus === 'failed'
-              ? `Simulated OCR failed: ${item.fileName}`
-              : `Simulated extraction completed: ${item.fileName}`,
-          description:
-            created.processingStatus === 'failed'
-              ? 'Use Retry in the queue to simulate adaptive contrast recovery.'
-              : 'Facts indexed and reconciliation re-evaluated locally.',
-        });
-      }, startDelay + 1100);
-    });
+          setQueue((prev) =>
+            prev.map((q) =>
+              q.localId === item.localId
+                ? {
+                    ...q,
+                    status: created.processingStatus === 'failed' ? 'failed' : 'completed',
+                    progress: 100,
+                    stepText:
+                      created.processingStatus === 'failed'
+                        ? 'Backend extraction reported failure'
+                        : 'Ingested, normalized & analyzed via FastAPI',
+                    errorText: created.failureReason,
+                    createdDocId: created.id,
+                  }
+                : q
+            )
+          );
+
+          pushToast({
+            tone: created.processingStatus === 'failed' ? 'error' : 'success',
+            title:
+              created.processingStatus === 'failed'
+                ? `Backend ingest failed: ${item.fileName}`
+                : `Live extraction completed: ${item.fileName}`,
+            description:
+              created.processingStatus === 'failed'
+                ? created.failureReason ?? 'Check clinical document text payload.'
+                : 'Document saved to backend database and conflict findings refreshed.',
+          });
+        } catch (err) {
+          const message = err instanceof Error ? err.message : 'Backend ingest request failed';
+          setQueue((prev) =>
+            prev.map((q) =>
+              q.localId === item.localId
+                ? {
+                    ...q,
+                    status: 'failed',
+                    progress: 100,
+                    stepText: 'FastAPI ingestion request failed',
+                    errorText: message,
+                  }
+                : q
+            )
+          );
+          pushToast({
+            tone: 'error',
+            title: `Upload failed: ${item.fileName}`,
+            description: message,
+          });
+        }
+      }
+    })();
   };
 
   const handleDrop = (e: DragEvent<HTMLDivElement>) => {
@@ -282,13 +242,13 @@ export function UploadPage({ onNavigate }: { onNavigate: (route: NavRouteId) => 
       <div className="flex flex-wrap items-end justify-between gap-4 border-b border-[#D9E1DC] pb-4">
         <div>
           <p className="font-mono text-[11px] font-medium uppercase tracking-wider text-[#142B29]">
-            Document Ingestion · Simulated OCR &amp; Extraction Queue
+            Document Ingestion · FastAPI Extraction &amp; Conflict Pipeline
           </p>
           <h1 className="mt-1 text-2xl font-bold tracking-tight text-[#142B29]">
-            Multi-Document Upload &amp; OCR Ingestion
+            Multi-Document Upload &amp; Clinical Extraction
           </h1>
           <p className="mt-1 text-sm text-[#64736F]">
-            Upload synthetic clinical PDFs or images, inspect simulated OCR/extraction progress, test failure recovery, and trigger dynamic reconciliation.
+            Upload synthetic clinical `.txt` notes or paste document text to extract records, normalize drugs/labs, and trigger reconciliation.
           </p>
         </div>
         <Button variant="secondary" size="sm" onClick={() => onNavigate('library')}>
@@ -301,17 +261,17 @@ export function UploadPage({ onNavigate }: { onNavigate: (route: NavRouteId) => 
         <Card className="lg:col-span-7">
           <CardHeader>
             <div>
-              <CardTitle>Ingestion Staging (Synthetic Demo)</CardTitle>
+              <CardTitle>Document Ingestion</CardTitle>
               <CardDescription>
-                Files stay local in browser memory. Never upload real patient data into this prototype.
+                Submitted directly to FastAPI. Enter synthetic or de-identified records only.
               </CardDescription>
             </div>
           </CardHeader>
           <CardContent className="space-y-4">
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <Select
-                label="Target Fictional Patient"
-                value={activePatientId}
+                label="Target Patient"
+                value={targetPatientId}
                 onChange={(e) => setActivePatientId(e.target.value)}
               >
                 {snapshot.patients.map((p) => (
@@ -357,15 +317,12 @@ export function UploadPage({ onNavigate }: { onNavigate: (route: NavRouteId) => 
             </div>
 
             <Textarea
-              label={
-                isLiveBackend
-                  ? 'Clinical Document Text Payload (sent to FastAPI unless a .txt file is dropped)'
-                  : 'Simulated Extracted Text Preview (for quick demo testing)'
-              }
-              rows={2}
+              label="Clinical Document Text Payload"
+              rows={3}
               value={sampleText}
               onChange={(e) => setSampleText(e.target.value)}
-              hint="Include 'Ibuprofen' or 'Potassium 6.1 mmol/L' to watch live backend extraction & conflict rules trigger immediately."
+              placeholder="Paste clinical note text (e.g., medications, labs, allergies, diagnoses) or upload a .txt file below."
+              hint="Sent to POST /api/v1/patients/{id}/documents when uploading text or non-.txt files."
             />
 
             {/* Drag and Drop Area */}
@@ -390,7 +347,7 @@ export function UploadPage({ onNavigate }: { onNavigate: (route: NavRouteId) => 
                 Drag and drop multiple files here, or select from disk
               </p>
               <p className="mt-1 text-xs text-[#64736F]">
-                Accepted: PDF, PNG, JPG, TXT (up to 25 MB • synthetic test files only)
+                Accepted: PDF, PNG, JPG, TXT (up to 25 MB • synthetic or de-identified files only)
               </p>
               <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
                 <label className="inline-flex h-9 cursor-pointer items-center gap-2 rounded-lg border border-[#AFC63E] bg-[#C2D94E] px-3.5 text-sm font-medium text-[#132321] hover:bg-[#B6CE40]">
@@ -420,32 +377,19 @@ export function UploadPage({ onNavigate }: { onNavigate: (route: NavRouteId) => 
                 <Button
                   variant="outline-teal"
                   size="md"
-                  onClick={() =>
-                    enqueueFiles([
-                      { name: 'Synthetic_Ortho_Note_Ibuprofen.pdf', sizeBytes: 420 * 1024 },
-                      { name: 'Synthetic_Potassium_Check.pdf', sizeBytes: 180 * 1024 },
-                    ])
-                  }
-                  icon={<Sparkles className="h-4 w-4" />}
-                >
-                  Run Demo Multi-Doc Batch
-                </Button>
-
-                <Button
-                  variant="secondary"
-                  size="md"
+                  disabled={!sampleText.trim()}
                   onClick={() =>
                     enqueueFiles([
                       {
-                        name: 'Blurry_Fax_Scan_LowDPI.png',
-                        sizeBytes: 310 * 1024,
-                        simulateFailure: true,
+                        name: `clinical_note_${Date.now().toString(36)}.txt`,
+                        sizeBytes: sampleText.trim().length,
+                        textContent: sampleText.trim(),
                       },
                     ])
                   }
-                  icon={<AlertOctagon className="h-4 w-4 text-[#C62828]" />}
+                  icon={<Send className="h-4 w-4" />}
                 >
-                  Simulate OCR Failure
+                  Ingest Pasted Text
                 </Button>
               </div>
             </div>
