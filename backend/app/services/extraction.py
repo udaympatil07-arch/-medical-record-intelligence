@@ -285,6 +285,23 @@ def compute_text_quality(text: str | None) -> float:
     return round(max(0.0, min(1.0, score)), 2)
 
 
+def _find_tesseract_binary() -> str | None:
+    """Locate the Tesseract CLI executable on PATH or standard Windows install directories."""
+    on_path = shutil.which("tesseract")
+    if on_path:
+        return on_path
+    if sys.platform == "win32":
+        candidates = (
+            os.path.join(os.environ.get("ProgramFiles", r"C:\Program Files"), "Tesseract-OCR", "tesseract.exe"),
+            os.path.join(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)"), "Tesseract-OCR", "tesseract.exe"),
+            os.path.join(os.environ.get("LOCALAPPDATA", ""), "Programs", "Tesseract-OCR", "tesseract.exe"),
+        )
+        for path in candidates:
+            if path and os.path.isfile(path):
+                return path
+    return None
+
+
 def get_available_ocr_engine(mime_type: str | None = None) -> str | None:
     """Return the name of an available local OCR/text extractor for the MIME type, or None."""
     lowered = (mime_type or "").split(";", 1)[0].strip().lower()
@@ -292,7 +309,7 @@ def get_available_ocr_engine(mime_type: str | None = None) -> str | None:
         return "utf8_text"
     if lowered == "application/pdf":
         return "pdf_text"
-    if shutil.which("tesseract"):
+    if _find_tesseract_binary():
         return "tesseract"
     if sys.platform == "win32":
         return "windows_ocr"
@@ -301,7 +318,7 @@ def get_available_ocr_engine(mime_type: str | None = None) -> str | None:
 
 def _extract_text_with_tesseract(image_bytes: bytes, mime_type: str | None = None) -> tuple[str, bool]:
     """Run local Tesseract CLI/pytesseract OCR if installed; returns (text, engine_available)."""
-    tesseract_bin = shutil.which("tesseract")
+    tesseract_bin = _find_tesseract_binary()
     if not tesseract_bin or not image_bytes:
         return "", False
     suffix = _mime_to_extension(mime_type)
