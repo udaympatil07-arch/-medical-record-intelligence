@@ -87,3 +87,39 @@ def client(db_engine: Engine, test_db_url: str) -> Generator[TestClient, None, N
         yield test_client
 
     test_app.dependency_overrides.clear()
+
+
+@pytest.fixture()
+def empty_client(db_engine: Engine, test_db_url: str) -> Generator[TestClient, None, None]:
+    """Provide a FastAPI TestClient wired to a completely empty isolated test database."""
+    testing_session_local = sessionmaker(
+        bind=db_engine,
+        autoflush=False,
+        autocommit=False,
+        expire_on_commit=False,
+        class_=Session,
+    )
+
+    test_settings = Settings(
+        database_url=test_db_url,
+        environment="test",
+        seed_synthetic_data=False,
+        allow_reset=False,
+        llm_provider="mock",
+        llm_api_key=None,
+    )
+    test_app = create_app(custom_settings=test_settings)
+
+    def override_get_db() -> Generator[Session, None, None]:
+        session = testing_session_local()
+        try:
+            yield session
+        finally:
+            session.close()
+
+    test_app.dependency_overrides[get_db] = override_get_db
+
+    with TestClient(test_app) as test_client:
+        yield test_client
+
+    test_app.dependency_overrides.clear()

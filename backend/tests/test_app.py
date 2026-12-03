@@ -65,5 +65,17 @@ def test_application_starts_and_reads_database_url_from_env(
             assert resp.status_code == 200
             assert resp.json()["status"] == "healthy"
             assert env_db.exists()
+            empty_list = startup_client.get("/api/v1/patients")
+            assert empty_list.status_code == 200
+            assert empty_list.json()["total"] == 0
     finally:
         get_settings.cache_clear()
+
+
+def test_default_settings_disable_demo_seeding_and_reset() -> None:
+    """Default application settings start clean without demo seeding or unsafe reset enabled."""
+    from app.core.config import Settings
+
+    defaults = Settings(_env_file=None)
+    assert defaults.seed_synthetic_data is False
+    assert defaults.allow_reset is False

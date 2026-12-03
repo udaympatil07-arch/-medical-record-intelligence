@@ -10,7 +10,9 @@ from app.main import app
 
 EXPECTED_ENDPOINTS: set[tuple[str, str]] = {
     ("/api/v1/health", "get"),
+    ("/api/v1/reset", "post"),
     ("/api/v1/patients", "get"),
+    ("/api/v1/patients", "post"),
     ("/api/v1/patients/{patient_id}", "get"),
     ("/api/v1/patients/{patient_id}/medications", "get"),
     ("/api/v1/patients/{patient_id}/labs", "get"),
