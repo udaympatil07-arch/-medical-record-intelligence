@@ -514,7 +514,10 @@ class LLMDocumentExtractor(DocumentExtractor):
             return DocumentExtractionPayload.model_validate_json(raw_json)
         except (httpx.TimeoutException, httpx.ConnectError) as exc:
             if not has_text:
-                raise DocumentExtractionError(f"LLM binary file extraction timed out: {exc}") from exc
+                raise DocumentExtractionError(
+                    "Image/PDF extraction timed out reaching the LLM API. "
+                    "Retry, check network/timeout settings, or paste clinical text directly."
+                ) from exc
             logger.warning(
                 "LLM extraction timed out or failed to connect (%s); falling back to rule extractor.",
                 exc,
@@ -526,17 +529,27 @@ class LLMDocumentExtractor(DocumentExtractor):
                 reason=type(exc).__name__,
             )
         except httpx.HTTPStatusError as exc:
-            if exc.response.status_code in {429, 500, 502, 503, 504} and has_text:
-                logger.warning(
-                    "LLM extraction received transient HTTP %s; falling back to rule extractor.",
-                    exc.response.status_code,
-                )
-                return self._fallback_extract(
-                    document_text,
-                    document_type=document_type,
-                    document_date=document_date,
-                    reason=f"HTTP {exc.response.status_code}",
-                )
+            if exc.response.status_code in {429, 500, 502, 503, 504}:
+                if has_text:
+                    logger.warning(
+                        "LLM extraction received transient HTTP %s; falling back to rule extractor.",
+                        exc.response.status_code,
+                    )
+                    return self._fallback_extract(
+                        document_text,
+                        document_type=document_type,
+                        document_date=document_date,
+                        reason=f"HTTP {exc.response.status_code}",
+                    )
+                if exc.response.status_code == 429:
+                    raise DocumentExtractionError(
+                        "Image/PDF extraction failed: LLM API quota or rate limit exceeded (HTTP 429). "
+                        "Check your Gemini/OpenAI quota & billing, or paste clinical text directly."
+                    ) from exc
+                raise DocumentExtractionError(
+                    f"Image/PDF extraction failed: LLM service returned HTTP {exc.response.status_code}. "
+                    "Retry later or paste clinical text directly."
+                ) from exc
             raise DocumentExtractionError(f"LLM extraction failed: {exc}") from exc
         except (httpx.HTTPError, KeyError, IndexError, TypeError, ValidationError, json.JSONDecodeError) as exc:
             raise DocumentExtractionError(f"LLM extraction failed: {exc}") from exc
