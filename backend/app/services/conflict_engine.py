@@ -218,7 +218,7 @@ def load_drug_interactions(path: Path = DEFAULT_INTERACTIONS_PATH) -> dict[tuple
             drug_b=b,
             severity=item["severity"],
             confidence=float(item["confidence"]),
-            explanation=item["explanation"],
+            explanation=str(item.get("description") or item.get("explanation") or ""),
         )
     return rules
 
