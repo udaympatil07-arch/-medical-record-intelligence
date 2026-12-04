@@ -25,6 +25,7 @@ from pydantic import BaseModel, Field, ValidationError, field_validator
 from sqlalchemy.orm import Session
 
 from app.core.config import Settings, get_settings
+from app.services.http_utils import post_json_with_retry
 from app.database.models import (
     Allergy,
     Diagnosis,
@@ -1029,10 +1030,12 @@ class LLMDocumentExtractor(DocumentExtractor):
             },
         }
         headers = {"Authorization": f"Bearer {self.api_key}"}
-        with httpx.Client(timeout=self.timeout_seconds) as client:
-            resp = client.post(url, json=payload, headers=headers)
-            resp.raise_for_status()
-            data = resp.json()
+        data = post_json_with_retry(
+            url,
+            payload=payload,
+            headers=headers,
+            timeout_seconds=self.timeout_seconds,
+        )
         return str(data["choices"][0]["message"]["content"])
 
     def _call_gemini(
@@ -1059,10 +1062,12 @@ class LLMDocumentExtractor(DocumentExtractor):
             },
         }
         headers = {"x-goog-api-key": self.api_key}
-        with httpx.Client(timeout=self.timeout_seconds) as client:
-            resp = client.post(url, json=payload, headers=headers)
-            resp.raise_for_status()
-            data = resp.json()
+        data = post_json_with_retry(
+            url,
+            payload=payload,
+            headers=headers,
+            timeout_seconds=self.timeout_seconds,
+        )
         return str(data["candidates"][0]["content"]["parts"][0]["text"])
 
 

@@ -660,3 +660,89 @@ def test_ingest_binary_image_base64_with_multimodal_llm(
         assert any("inlineData" in p and p["inlineData"]["mimeType"] == "image/png" for p in parts)
     finally:
         app.dependency_overrides.pop(get_extractor_dependency, None)
+
+
+def test_multimodal_llm_retries_transient_503_and_succeeds(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Transient 503 Service Unavailable from Gemini retries cleanly instead of failing immediately."""
+    from app.services import http_utils
+
+    attempts = {"count": 0}
+    monkeypatch.setattr(http_utils.time, "sleep", lambda _: None)
+
+    class _RetryingResponse:
+        def __init__(self, attempt: int) -> None:
+            self._attempt = attempt
+
+        def raise_for_status(self) -> None:
+            if self._attempt == 1:
+                raise httpx.HTTPStatusError(
+                    "503 Service Unavailable",
+                    request=httpx.Request("POST", "https://generativelanguage.googleapis.com/v1beta/models/gemini:generateContent"),
+                    response=httpx.Response(503),
+                )
+
+        def json(self) -> dict:
+            return {
+                "candidates": [
+                    {
+                        "content": {
+                            "parts": [
+                                {
+                                    "text": json.dumps(
+                                        {
+                                            "raw_text": "Tab. Metformin 500 mg BID",
+                                            "medications": [
+                                                {
+                                                    "drug_name": "Metformin",
+                                                    "dose_value": 500,
+                                                    "dose_unit": "mg",
+                                                    "frequency": "BID",
+                                                    "source_excerpt": "Tab. Metformin 500 mg BID",
+                                                    "confidence": 0.95,
+                                                }
+                                            ],
+                                            "labs": [],
+                                            "diagnoses": [],
+                                            "allergies": [],
+                                            "extraction_notes": [],
+                                        }
+                                    )
+                                }
+                            ]
+                        }
+                    }
+                ]
+            }
+
+    class _RetryingClient:
+        def __init__(self, *args, **kwargs) -> None:
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args) -> None:
+            return None
+
+        def post(self, url, json, headers):
+            attempts["count"] += 1
+            return _RetryingResponse(attempts["count"])
+
+    monkeypatch.setattr(httpx, "Client", _RetryingClient)
+    llm_ext = LLMDocumentExtractor(
+        provider="gemini",
+        api_key="test-key",
+        model="gemini-3.5-flash-lite",
+    )
+    payload = llm_ext.extract(
+        "",
+        document_type=DocumentType.PRESCRIPTION,
+        file_base64="iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+        mime_type="image/png",
+    )
+    assert attempts["count"] == 2
+    assert payload.ocr_unavailable is False
+    assert len(payload.medications) == 1
+    assert payload.medications[0].drug_name == "Metformin"
