@@ -84,11 +84,19 @@ def test_default_settings_disable_demo_seeding_and_reset() -> None:
 def test_vercel_env_uses_writable_tmp_sqlite_and_imports_entrypoint(
     monkeypatch: MonkeyPatch,
 ) -> None:
-    """When running on Vercel without external DATABASE_URL, default SQLite moves to /tmp."""
+    """When running on Vercel without external DATABASE_URL, default SQLite moves to /tmp and api/index.py loads."""
+    import importlib.util
     from app.core.config import Settings
     import main as backend_entrypoint
 
     assert backend_entrypoint.app is not None
+    root_api_index = Path(__file__).resolve().parents[2] / "api" / "index.py"
+    spec = importlib.util.spec_from_file_location("vercel_api_index", root_api_index)
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    assert mod.app is not None
+
     monkeypatch.setenv("VERCEL", "1")
     monkeypatch.setenv("VERCEL_URL", "meditrace-demo.vercel.app")
     vercel_settings = Settings(_env_file=None)

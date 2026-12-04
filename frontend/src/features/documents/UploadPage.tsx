@@ -68,6 +68,41 @@ function readFileAsBase64(file: File): Promise<string> {
   });
 }
 
+const IMAGE_COMPRESS_THRESHOLD_BYTES = 2 * 1024 * 1024;
+const MAX_IMAGE_DIMENSION_PX = 2000;
+
+async function compressImageToBase64(
+  file: File
+): Promise<{ base64: string; mimeType: string }> {
+  const objectUrl = URL.createObjectURL(file);
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error(`Unable to decode image "${file.name}".`));
+      el.src = objectUrl;
+    });
+    const maxSide = Math.max(img.width, img.height, 1);
+    const scale = maxSide > MAX_IMAGE_DIMENSION_PX ? MAX_IMAGE_DIMENSION_PX / maxSide : 1;
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(img.width * scale));
+    canvas.height = Math.max(1, Math.round(img.height * scale));
+    const ctx = canvas.getContext('2d');
+    if (!ctx) {
+      return { base64: await readFileAsBase64(file), mimeType: inferMimeType(file) };
+    }
+    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+    const dataUrl = canvas.toDataURL('image/jpeg', 0.85);
+    const commaIdx = dataUrl.indexOf(',');
+    return {
+      base64: commaIdx >= 0 ? dataUrl.slice(commaIdx + 1) : dataUrl,
+      mimeType: 'image/jpeg',
+    };
+  } finally {
+    URL.revokeObjectURL(objectUrl);
+  }
+}
+
 async function readUploadFilePayload(file: File): Promise<{
   name: string;
   sizeBytes: number;
@@ -83,6 +118,15 @@ async function readUploadFilePayload(file: File): Promise<{
       sizeBytes: file.size,
       textContent: await file.text(),
       mimeType: 'text/plain',
+    };
+  }
+  if (mimeType.startsWith('image/') && file.size > IMAGE_COMPRESS_THRESHOLD_BYTES) {
+    const compressed = await compressImageToBase64(file);
+    return {
+      name: file.name,
+      sizeBytes: Math.round((compressed.base64.length * 3) / 4),
+      fileBase64: compressed.base64,
+      mimeType: compressed.mimeType,
     };
   }
   const fileBase64 = await readFileAsBase64(file);
